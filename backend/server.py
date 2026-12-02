@@ -180,6 +180,41 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             while time.monotonic() < end_t:
                 time.sleep(min(0.5, max(0.05, end_t - time.monotonic())))
 
+    def _serve_copilot_sse(self, body: Dict[str, Any], workspace_id: str) -> None:
+        """Stream Groq-powered grounded Copilot response over Server-Sent Events (SSE)."""
+        try:
+            gen = api_service.handle_copilot_stream(body, workspace_id=workspace_id)
+            first_ev, first_payload = next(gen)
+        except ValueError as exc:
+            self._send_json(400, {"error": str(exc)})
+            return
+        except StopIteration:
+            self._send_json(500, {"error": "Copilot stream produced no events."})
+            return
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-store")
+        self.send_header("Connection", "close")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        def _emit(ev_name: str, payload: Dict[str, Any]) -> bool:
+            chunk = f"event: {ev_name}\ndata: {json.dumps(payload, separators=(',', ':'), allow_nan=False)}\n\n".encode("utf-8")
+            try:
+                self.wfile.write(chunk)
+                self.wfile.flush()
+                return True
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                return False
+
+        if not _emit(first_ev, first_payload):
+            return
+        for ev_name, payload in gen:
+            if not _emit(ev_name, payload):
+                break
+
     def _serve_static(self, req_path: str) -> None:
         rel = req_path.lstrip("/")
         if not rel or rel in ("/", "terminal", "terminal/", "pro", "pro/"):
@@ -260,7 +295,7 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
                 200,
                 {
                     "status": "ok",
-                    "version": "13.0",
+                    "version": "13.5",
                     "database": get_database_status(api_service.REGISTRY.db_target),
                 },
             )
@@ -564,7 +599,17 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
         elif path == "/api/factors":
             self._send_json(*api_service.handle_factors(body))
         elif path == "/api/copilot":
-            self._send_json(*api_service.handle_copilot(body))
+            st, ws_id, err = self._resolve_workspace("viewer")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_copilot(body, workspace_id=ws_id))
+        elif path == "/api/copilot/stream":
+            st, ws_id, err = self._resolve_workspace("viewer")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._serve_copilot_sse(body, workspace_id=ws_id)
         elif path == "/api/workspaces":
             self._send_json(*api_service.handle_create_workspace(body))
         elif path == "/api/lineage":

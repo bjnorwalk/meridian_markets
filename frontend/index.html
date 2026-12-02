@@ -1729,26 +1729,28 @@
         </div>
     </aside>
 
-    <!-- Phase 9: Slide-Out Grounded AI Quant Copilot Drawer -->
-    <aside class="copilot-drawer hidden" id="copilot-drawer" aria-label="Grounded AI Quant Copilot">
+    <!-- Phase 9 -> v13.5: Slide-Out Groq-Powered Grounded AI Regime Copilot Drawer -->
+    <aside class="copilot-drawer hidden" id="copilot-drawer" aria-label="Grounded AI Regime Copilot">
         <div class="modal-header">
             <div>
-                <h3>Grounded Quant Copilot</h3>
-                <p class="panel-subtitle">100% live tool-executed numbers with Run ID citations</p>
+                <h3>Grounded Regime Copilot</h3>
+                <p class="panel-subtitle">Groq LLM streaming grounded in live Markov/HMM, FRED, Finnhub &amp; Portfolio citations</p>
             </div>
             <button type="button" class="icon-close" id="close-copilot-btn" aria-label="Close Copilot">&times;</button>
         </div>
         <div class="copilot-prompts">
-            <button type="button" class="era-pill copilot-chip" data-q="Analyze t-HMM-3, check HSMM hazard and BOCPD structural breaks, and audit model drift">t-HMM-3 + BOCPD + Drift</button>
+            <button type="button" class="era-pill copilot-chip" data-q="Synthesize the current regime, FRED macro backdrop, and model calibration drift">Macro + Regime Brief</button>
+            <button type="button" class="era-pill copilot-chip" data-q="Review my portfolio health, XIRR, hidden ETF overlap, and harvestable tax losses">My Portfolio + XIRR</button>
+            <button type="button" class="era-pill copilot-chip" data-q="Analyze t-HMM-3, check HSMM hazard and BOCPD structural breaks, and audit model drift">t-HMM-3 + BOCPD</button>
             <button type="button" class="era-pill copilot-chip" data-q="Compare conditional protective put hedge vs unhedged and run a 10d shock stress test">Put Hedge + 10d Shock</button>
-            <button type="button" class="era-pill copilot-chip" data-q="Audit 5-factor attribution alpha and run a multi-asset risk parity portfolio">5-Factor + Risk Parity</button>
+            <button type="button" class="era-pill copilot-chip" data-q="Check company fundamentals, valuation P/E, upcoming earnings, and recent news">Fundamentals + Earnings</button>
         </div>
         <div class="copilot-feed" id="copilot-feed">
-            <div class="muted-sm">Ask any quantitative question about regimes, Student-t tails, options hedges, factor alpha, or drift. Every number is computed live from the API.</div>
+            <div class="muted-sm">Ask any question about regimes, FRED macro spreads, earnings, options hedges, or your live portfolio. Every number is executed live and cited by Run ID.</div>
         </div>
         <form id="copilot-form" class="copilot-input-row">
-            <input type="text" id="copilot-input" class="input-field" style="flex:1" placeholder="Ask Quant Copilot..." autocomplete="off" />
-            <button type="submit" id="copilot-send-btn" class="btn btn-primary btn-sm">Run</button>
+            <input type="text" id="copilot-input" class="input-field" style="flex:1" placeholder="Ask Regime Copilot (Groq Streaming)..." autocomplete="off" />
+            <button type="submit" id="copilot-send-btn" class="btn btn-primary btn-sm">Ask</button>
         </form>
     </aside>
 

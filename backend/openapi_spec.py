@@ -129,6 +129,7 @@ def get_openapi_spec() -> Dict[str, Any]:
             "/api/market/intelligence": {"get": {"summary": "v12.5: Finnhub company profile, valuation metrics, upcoming earnings & news", "responses": {"200": {"description": "Market intelligence"}}}},
             "/api/macro/fred": {"get": {"summary": "v12.5: FRED Macro Regime Pack (T10Y2Y, BAMLH0A0HYM2, DGS10, DTWEXBGS + stress score)", "responses": {"200": {"description": "FRED macro regime snapshot"}}}},
             "/api/portfolio/sync-dividends": {"post": {"summary": "v12.5: Idempotently auto-sync real corporate dividends & splits into portfolio ledger", "responses": {"200": {"description": "Dividend sync summary"}}}},
+            "/api/copilot/stream": {"post": {"summary": "v13.5: Groq-powered SSE streaming Regime Copilot grounded in live Markov/HMM, FRED, Finnhub & Portfolio telemetry", "responses": {"200": {"description": "SSE Copilot token stream"}}}},
         },
     }
 

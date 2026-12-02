@@ -30,7 +30,7 @@ import pandas as pd
 
 from auth_workspaces import WorkspaceAuthManager
 from briefings_and_shares import BriefingAndShareManager, compose_eod_briefing
-from copilot import run_grounded_copilot
+from copilot import run_grounded_copilot, stream_grounded_copilot
 from cross_market import compute_cross_market_analysis, compute_macro_conditioned_transitions
 from data_feeds import (
     DataFeedError,
@@ -1144,29 +1144,54 @@ def handle_data_refresh(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     return 200, {**res, **status, "fred_macro_available": fred_res.get("available", False)}
 
 
-def handle_copilot(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+def _build_copilot_tool_runner(workspace_id: str = "default") -> Callable[[str, Dict[str, Any]], Tuple[int, Dict[str, Any]]]:
+    def _user_portfolio_tool(args: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        st_ov, ov = handle_portfolio_overview(args, workspace_id=workspace_id)
+        if st_ov != 200:
+            return st_ov, ov
+        st_ac, ac = handle_portfolio_accounting(args, workspace_id=workspace_id)
+        out = dict(ov)
+        if st_ac == 200:
+            out["accounting"] = ac
+        return 200, out
+
+    routes: Dict[str, Callable[[Dict[str, Any]], Tuple[int, Dict[str, Any]]]] = {
+        "dashboard": handle_dashboard,
+        "hsmm_bocpd": handle_hsmm_bocpd,
+        "options": handle_options_hedge,
+        "portfolio": handle_portfolio_backtest,
+        "robustness": handle_robustness_audit,
+        "shock": handle_montecarlo_shock,
+        "factors": handle_factors,
+        "drift": handle_drift,
+        "cross_market": handle_cross_market,
+        "backtest": handle_backtest,
+        "fred_macro": handle_fred_macro,
+        "market_intel": handle_market_intelligence,
+        "user_portfolio": _user_portfolio_tool,
+    }
+
+    def runner(tool_name: str, args: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        fn = routes.get(tool_name)
+        return fn(args) if fn else (400, {"error": f"Unknown tool {tool_name}"})
+
+    return runner
+
+
+def handle_copilot(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
     try:
         query = str(body.get("query") or "")
-
-        def runner(tool_name: str, args: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
-            routes = {
-                "dashboard": handle_dashboard,
-                "hsmm_bocpd": handle_hsmm_bocpd,
-                "options": handle_options_hedge,
-                "portfolio": handle_portfolio_backtest,
-                "robustness": handle_robustness_audit,
-                "shock": handle_montecarlo_shock,
-                "factors": handle_factors,
-                "drift": handle_drift,
-                "cross_market": handle_cross_market,
-                "backtest": handle_backtest,
-            }
-            fn = routes.get(tool_name)
-            return fn(args) if fn else (400, {"error": f"Unknown tool {tool_name}"})
-
+        runner = _build_copilot_tool_runner(workspace_id=workspace_id)
         return 200, run_grounded_copilot(query, body, tool_runner=runner)
     except ValueError as exc:
         return 400, {"error": str(exc)}
+
+
+def handle_copilot_stream(body: Dict[str, Any], workspace_id: str = "default"):
+    """Return SSE event iterator `(event_name, payload)` for Groq-powered grounded streaming."""
+    query = str(body.get("query") or "")
+    runner = _build_copilot_tool_runner(workspace_id=workspace_id)
+    return stream_grounded_copilot(query, body, tool_runner=runner)
 
 
 def handle_list_workspaces() -> Tuple[int, Dict[str, Any]]:

@@ -72,6 +72,7 @@ import {
     uploadCsvDataset,
     upsertPortfolioPosition,
 } from "./api.js";
+import { runStreamingCopilotTurn } from "./copilotStream.js";
 import {
     hydrateFredMacroStrip,
     hydrateMarketIntelStrip,
@@ -2641,16 +2642,21 @@ function wireEvents() {
         if (!text) return;
         const btn = document.getElementById("copilot-send-btn");
         btn.disabled = true;
-        btn.textContent = "...";
+        btn.textContent = "…";
+        copilotInput.value = "";
         try {
-            const res = await askCopilot({ query: text, ...getModelParams() });
-            appendCopilotTurn(copilotFeed, text, res);
-            copilotInput.value = "";
-        } catch (err) {
-            showToast(`Copilot error: ${err.message}`, "error");
+            await runStreamingCopilotTurn({
+                feedEl: copilotFeed,
+                query: text,
+                payload: {
+                    ...getModelParams(),
+                    portfolio_id: state.activePortfolioId || "",
+                    surface: "pro",
+                },
+            });
         } finally {
             btn.disabled = false;
-            btn.textContent = "Run";
+            btn.textContent = "Ask";
         }
     };
     document.getElementById("open-copilot-btn").addEventListener("click", openCopilot);
