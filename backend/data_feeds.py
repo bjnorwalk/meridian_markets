@@ -152,19 +152,116 @@ def resolve_yahoo_symbol(symbol: str) -> str:
     return YAHOO_ALIASES.get(sym, sym)
 
 
+def _alpaca_credentials() -> Optional[Tuple[str, str]]:
+    """Return (api_key, secret_key) if Alpaca credentials are configured in env."""
+    key = (os.environ.get("ALPACA_API_KEY") or os.environ.get("APCA_API_KEY_ID") or "").strip()
+    secret = (os.environ.get("ALPACA_SECRET_KEY") or os.environ.get("APCA_API_SECRET_KEY") or "").strip()
+    if key and secret:
+        return key, secret
+    return None
+
+
+def _is_us_equity_symbol(sym: str) -> bool:
+    """True for standard US stock/ETF tickers supported by Alpaca Stock Bars API."""
+    s = (sym or "").strip().upper()
+    return bool(s) and not s.startswith("^") and "-USD" not in s and "=" not in s and "." not in s and s not in FRED_KNOWN_SERIES
+
+
+def _parse_alpaca_bars_json(raw_text: str, symbol: str) -> pd.DataFrame:
+    """Parse Alpaca v2 /stocks/{symbol}/bars JSON into clean (observation_date, value) DataFrame."""
+    try:
+        payload = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise DataFeedError(f"Invalid JSON returned from Alpaca for '{symbol}'.", status_code=503) from exc
+
+    bars = payload.get("bars") or []
+    if not isinstance(bars, list) or len(bars) < 20:
+        raise DataFeedError(f"Insufficient Alpaca bar history ({len(bars) if isinstance(bars, list) else 0} rows) for '{symbol}'.", status_code=400)
+
+    rows: List[Tuple[str, float]] = []
+    for bar in bars:
+        ts = str(bar.get("t") or "")
+        px = bar.get("c")
+        if len(ts) < 10 or px is None:
+            continue
+        try:
+            fpx = float(px)
+        except (TypeError, ValueError):
+            continue
+        if not np.isfinite(fpx) or fpx <= 0:
+            continue
+        rows.append((ts[:10], fpx))
+
+    if len(rows) < 20:
+        raise DataFeedError(f"Insufficient valid Alpaca bars ({len(rows)}) for '{symbol}'.", status_code=400)
+
+    df = pd.DataFrame(rows, columns=["observation_date", "value"])
+    df["observation_date"] = pd.to_datetime(df["observation_date"])
+    df = df.drop_duplicates(subset=["observation_date"], keep="last").sort_values("observation_date").reset_index(drop=True)
+    return df
+
+
+def _alpaca_http_get(url: str, key: str, secret: str, timeout: float = 10.0) -> str:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "APCA-API-KEY-ID": key,
+            "APCA-API-SECRET-KEY": secret,
+            "Accept": "application/json",
+            "User-Agent": "RegimeQuantTerminal/9.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        raise DataFeedError(f"Alpaca HTTP {exc.code} for {url}", status_code=503) from exc
+    except urllib.error.URLError as exc:
+        raise DataFeedError(f"Alpaca network error: {exc.reason}", status_code=503) from exc
+    except TimeoutError as exc:
+        raise DataFeedError("Alpaca request timed out.", status_code=503) from exc
+
+
+def get_provider_status() -> Dict[str, Any]:
+    """Report active market data & broker providers configured in this environment."""
+    alpaca_creds = _alpaca_credentials()
+    alpaca_live_paper = str(os.environ.get("ALPACA_PAPER_LIVE", "")).lower() in ("1", "true", "yes")
+    fred_key = bool((os.environ.get("FRED_API_KEY") or "").strip())
+    finnhub_key = bool((os.environ.get("FINNHUB_API_KEY") or "").strip())
+    return {
+        "alpaca_data": "connected" if alpaca_creds else "standby_add_keys",
+        "alpaca_paper_broker": "live_paper" if (alpaca_creds and alpaca_live_paper) else "simulated_local",
+        "yahoo_finance": "active_primary",
+        "fred_api": "connected" if fred_key else "fallback_csv",
+        "finnhub_api": "connected" if finnhub_key else "standby_optional",
+        "recommended_env_vars": ["ALPACA_API_KEY", "ALPACA_SECRET_KEY", "ALPACA_PAPER_LIVE", "FRED_API_KEY", "FINNHUB_API_KEY"],
+    }
+
+
 def resolve_feed_url(symbol: str, source: str = "auto") -> Tuple[str, str]:
     """Return (resolved_source, download_url) for a ticker or macro series."""
     sym = sanitize_symbol(symbol)
     src = (source or "auto").strip().lower()
 
     if src == "auto":
-        src = "yahoo"
+        src = "alpaca" if (_alpaca_credentials() and _is_us_equity_symbol(sym)) else "yahoo"
 
+    if src == "alpaca":
+        start_dt = datetime.fromtimestamp(time.time() - 10 * 365.25 * 86400, tz=timezone.utc).strftime("%Y-%m-%d")
+        feed = os.environ.get("ALPACA_DATA_FEED", "iex").strip().lower() or "iex"
+        q_sym = urllib.parse.quote(sym, safe="")
+        return (
+            "alpaca",
+            f"https://data.alpaca.markets/v2/stocks/{q_sym}/bars?timeframe=1Day&start={start_dt}&limit=5000&adjustment=all&feed={feed}",
+        )
     if src == "yahoo":
         y_sym = resolve_yahoo_symbol(sym)
         q_sym = urllib.parse.quote(y_sym, safe="")
         return "yahoo", f"https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?range=10y&interval=1d"
     if src == "fred":
+        fred_key = (os.environ.get("FRED_API_KEY") or "").strip()
+        if fred_key:
+            return "fred", f"https://api.stlouisfed.org/fred/series/observations?series_id={sym}&api_key={fred_key}&file_type=json"
         return "fred", f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sym}"
     if src == "stooq":
         stooq_sym = sym.lower()
@@ -176,7 +273,7 @@ def resolve_feed_url(symbol: str, source: str = "auto") -> Tuple[str, str]:
             stooq_sym = stooq_sym.replace("-usd", ".v")
         return "stooq", f"https://stooq.com/q/d/l/?s={stooq_sym}&i=d"
 
-    raise ValueError(f"Unsupported data source '{source}'. Use 'auto', 'yahoo', 'fred', or 'stooq'.")
+    raise ValueError(f"Unsupported data source '{source}'. Use 'auto', 'alpaca', 'yahoo', 'fred', or 'stooq'.")
 
 
 def _parse_yahoo_chart_json(raw_text: str, fallback_symbol: str) -> Tuple[pd.DataFrame, str]:
@@ -362,6 +459,20 @@ class MarketDataFeedManager:
         """Attempt download from a specific provider. Returns (df, display_name, provider, url)."""
         resolved_source, url = resolve_feed_url(sym, source=source)
 
+        if resolved_source == "alpaca":
+            creds = _alpaca_credentials()
+            if not creds:
+                raise DataFeedError("Alpaca API credentials are not configured.", status_code=503)
+            raw = (
+                self.http_getter(url, 10.0)
+                if self.http_getter is not _default_http_get
+                else _alpaca_http_get(url, creds[0], creds[1], timeout=10.0)
+            )
+            df = _parse_alpaca_bars_json(raw, sym)
+            known = next((c["name"] for c in CURATED_TICKERS if c["symbol"] == sym), "")
+            display_name = f"{known} ({sym})" if known and sym not in known.upper() else (known or f"{sym} (Alpaca)")
+            return df, display_name, "alpaca", url
+
         if resolved_source == "yahoo":
             # Try query1 then query2 host for resilience
             urls_to_try = [url, url.replace("query1.finance.yahoo.com", "query2.finance.yahoo.com")]
@@ -377,7 +488,29 @@ class MarketDataFeedManager:
                         raise
             raise last_exc or DataFeedError(f"Yahoo Finance unavailable for '{sym}'.", status_code=503)
 
-        # CSV providers: FRED or Stooq
+        # FRED JSON API when FRED_API_KEY is configured
+        if resolved_source == "fred" and "file_type=json" in url:
+            raw = self.http_getter(url, 10.0)
+            data = json.loads(raw)
+            rows = []
+            for obs in data.get("observations") or []:
+                val_str = str(obs.get("value") or "").strip()
+                if not val_str or val_str == ".":
+                    continue
+                try:
+                    fval = float(val_str)
+                except ValueError:
+                    continue
+                if np.isfinite(fval):
+                    rows.append((str(obs.get("date"))[:10], fval))
+            if len(rows) < 20:
+                raise DataFeedError(f"Insufficient FRED observations for '{sym}'.", status_code=400)
+            df = pd.DataFrame(rows, columns=["observation_date", "value"])
+            df["observation_date"] = pd.to_datetime(df["observation_date"])
+            df = df.drop_duplicates(subset=["observation_date"], keep="last").sort_values("observation_date").reset_index(drop=True)
+            return df, FRED_KNOWN_SERIES.get(sym, f"{sym} (FRED)"), "fred", url
+
+        # CSV providers: FRED CSV or Stooq
         csv_text = self.http_getter(url, 10.0)
         head = (csv_text or "")[:160].lower()
         if (
@@ -437,9 +570,12 @@ class MarketDataFeedManager:
             except Exception:
                 pass
 
-        # Provider waterfall: auto tries Yahoo primary -> FRED (if known) -> Stooq fallback
+        # Provider waterfall: auto uses Alpaca first for US equities when configured -> Yahoo -> FRED -> Stooq
         if src_clean == "auto":
-            providers = ["yahoo"]
+            providers = []
+            if _alpaca_credentials() and _is_us_equity_symbol(sym):
+                providers.append("alpaca")
+            providers.append("yahoo")
             if sym in FRED_KNOWN_SERIES:
                 providers.append("fred")
             providers.append("stooq")

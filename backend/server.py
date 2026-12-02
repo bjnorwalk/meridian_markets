@@ -219,7 +219,9 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/api/health", "/health"):
-            self._send_json(200, {"status": "ok", "version": "8.0"})
+            self._send_json(200, {"status": "ok", "version": "9.0"})
+        elif path == "/api/data/status":
+            self._send_json(*api_service.handle_data_status())
         elif path == "/api/auth/me":
             self._send_json(*api_service.handle_auth_me(self._extract_session_token()))
         elif path == "/api/watchlist":
@@ -347,6 +349,9 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(st, {"error": err})
                 return
             self._send_json(*api_service.handle_portfolio_import_csv(body, workspace_id=ws_id))
+            return
+        elif path == "/api/data/refresh":
+            self._send_json(*api_service.handle_data_refresh(body))
             return
 
         if path in ("/api/predict", "/predict"):
@@ -495,8 +500,12 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
 def run(host: str = "127.0.0.1", port: int | None = None) -> None:
     listen_port = port if port is not None else int(os.environ.get("PORT", "5000"))
     listen_host = os.environ.get("HOST", host)
+    # Hydrate real core market series (SP500, QQQ, TLT, GLD, VIX, VIX3M) from Alpaca/Yahoo before serving
+    hyd = api_service.REGISTRY.hydrate_live_core_datasets(force_refresh=False)
+    print(f"[REGIME v9.0] Hydrated {hyd.get('count', 0)} live core market series: {hyd.get('hydrated', [])}")
     httpd = ThreadingHTTPServer((listen_host, listen_port), QuantDashboardHandler)
-    print(f"REGIME Quant Terminal v3.0 running at http://{listen_host}:{listen_port}")
+    print(f"REGIME Quant Terminal v9.0 running at http://{listen_host}:{listen_port}")
+    print(f"Guided Investor View: http://{listen_host}:{listen_port}/simple")
     print(f"OpenAPI Docs: http://{listen_host}:{listen_port}/api/docs")
     print(f"Serving frontend from: {FRONTEND_DIR}")
     try:

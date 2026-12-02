@@ -4,10 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>REGIME // Quantitative Markov Market Terminal</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="styles.css" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 </head>
-<body>
+<body class="regime-aura">
     <!-- Subtle Ambient Cyber-Sigil Geometric Watermark -->
     <svg class="ambient-sigil" viewBox="0 0 600 600" aria-hidden="true">
         <g fill="none" stroke="currentColor" stroke-width="0.65">
@@ -32,15 +35,15 @@
                     </svg>
                 </div>
                 <div class="brand-copy">
-                    <div class="brand-title">REGIME <span class="brand-version">SIGIL // v7</span></div>
-                    <div class="brand-sub">Stochastic Markov, Student-t HMM &amp; Quant Execution Workbench</div>
+                    <div class="brand-title">REGIME <span class="brand-version">v9</span></div>
+                    <div class="brand-sub">Obsidian Horology &middot; Markov &amp; Quant Desk</div>
                 </div>
             </div>
 
             <div class="topbar-controls">
                 <!-- Option 2 Dual-Surface Mode Switcher -->
                 <div class="surface-switch" role="navigation" aria-label="Interface mode">
-                    <a href="/simple" class="surface-pill" title="Switch to simplified Guided Investor view">Guided</a>
+                    <a href="/simple" class="surface-pill" title="Switch to Fey Quiet-Luxury Guided Investor view">Guided</a>
                     <a href="/" class="surface-pill active">Quant Pro</a>
                 </div>
 
@@ -81,15 +84,27 @@
                     </div>
                 </div>
 
-                <button type="button" id="open-upload-btn" class="btn btn-secondary btn-sm">CSV</button>
-                <button type="button" id="open-runs-btn" class="btn btn-secondary btn-sm">Runs &amp; Alerts</button>
                 <button type="button" id="open-copilot-btn" class="btn btn-primary btn-sm" title="Grounded AI Quant Copilot (Ctrl+J)">Copilot</button>
+                <button type="button" id="aura-toggle-btn" class="btn btn-ghost btn-sm aura-btn active" title="Toggle Living Regime Horizon Aura">Aura</button>
+
+                <!-- Condensed Horology Tools Popover (eliminates 2-row button clutter) -->
+                <div class="tools-menu-wrap" id="tools-menu-wrap">
+                    <button type="button" id="open-tools-btn" class="btn btn-secondary btn-sm">Tools &#9662;</button>
+                    <div class="tools-popover hidden" id="tools-popover" role="menu">
+                        <button type="button" id="open-cmd-btn" class="tools-item"><span>Command Palette</span><span class="mono muted-sm">Ctrl+K</span></button>
+                        <button type="button" id="open-upload-btn" class="tools-item"><span>Upload Market CSV</span><span class="mono muted-sm">U</span></button>
+                        <button type="button" id="open-runs-btn" class="tools-item"><span>Saved Runs &amp; Alerts</span><span class="mono muted-sm">SQLite</span></button>
+                        <button type="button" id="refresh-live-data-btn" class="tools-item"><span>Refresh Live Feeds</span><span class="mono muted-sm">Sync</span></button>
+                        <div class="divider"></div>
+                        <button type="button" id="export-memo-btn" class="tools-item"><span>Export Research Memo</span><span class="mono muted-sm">.md</span></button>
+                        <button type="button" id="export-report-btn" class="tools-item"><span>Export Snapshot</span><span class="mono muted-sm">.json</span></button>
+                        <div class="divider"></div>
+                        <button type="button" id="theme-toggle-btn" class="tools-item"><span>Swiss Monograph Light</span><span class="mono muted-sm">Theme</span></button>
+                    </div>
+                </div>
+
                 <button type="button" id="open-account-btn" class="btn btn-secondary btn-sm" title="Sign in for private portfolios &amp; watchlists">Account</button>
-                <button type="button" id="export-memo-btn" class="btn btn-ghost btn-sm" title="Export Markdown Research Tear Sheet">Memo .md</button>
-                <button type="button" id="export-report-btn" class="btn btn-ghost btn-sm" title="Download current model snapshot as JSON">JSON</button>
-                <button type="button" id="theme-toggle-btn" class="btn btn-ghost btn-sm" title="Toggle Dark Terminal / Editorial Light Desk">Light</button>
-                <button type="button" id="open-cmd-btn" class="btn btn-ghost btn-sm mono" title="Command Palette (Ctrl+K)">Ctrl+K</button>
-                <div class="status-pill" id="live-status-pill">
+                <div class="status-pill" id="live-status-pill" title="Real-time market data provenance">
                     <span class="status-dot"></span>
                     <span id="status-text" class="mono">Connecting...</span>
                 </div>

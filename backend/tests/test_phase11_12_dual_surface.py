@@ -166,6 +166,46 @@ class TestPhase11And12DualSurface(unittest.TestCase):
         self.assertEqual(st_imp, 200)
         self.assertEqual(imp["imported_count"], 3)
 
+    def test_data_integrity_alpaca_parser_1d_return_and_real_vix3m(self) -> None:
+        from data_feeds import _parse_alpaca_bars_json, get_provider_status
+        from options_lab import compute_vol_surface_analytics
+
+        # 1. Alpaca v2 stock bars parser
+        alpaca_json = json.dumps({
+            "bars": [{"t": f"2026-01-{(i % 28) + 1:02d}T05:00:00Z" if i < 28 else f"2026-02-{(i - 27):02d}T05:00:00Z", "c": 100.0 + i * 1.2} for i in range(45)]
+        })
+        df_a = _parse_alpaca_bars_json(alpaca_json, "SPY")
+        self.assertEqual(len(df_a), 45)
+        self.assertAlmostEqual(float(df_a["value"].iloc[-1]), 100.0 + 44 * 1.2, places=3)
+
+        # 2. True 1D return fix: chartPreviousClose (1mo ago = 50.0) must NOT override closes[-2] (99.0 -> 100.0 = +1.01%)
+        mock_yahoo_1mo = json.dumps({
+            "chart": {
+                "result": [{
+                    "meta": {"regularMarketPrice": 100.0, "chartPreviousClose": 50.0, "fiftyTwoWeekHigh": 120.0, "fiftyTwoWeekLow": 40.0},
+                    "indicators": {"quote": [{"close": [50.0, 60.0, 80.0, 99.0, 100.0]}]},
+                }]
+            }
+        })
+        ctx_mgr = MarketContextManager(self._db_path, http_getter=lambda u, t: mock_yahoo_1mo)
+        q = ctx_mgr._fetch_fast_yahoo_quote("BTC-USD", "Bitcoin")
+        self.assertIsNotNone(q)
+        self.assertAlmostEqual(q["day_change_pct"], (100.0 / 99.0) - 1.0, places=4)
+
+        # 3. Real VIX3M term structure wiring
+        sp_df, _ = api_service.REGISTRY.get_dataset_df("sp500")
+        vix_df, _ = api_service.REGISTRY.get_dataset_df("vix_macro")
+        vix3m_df = vix_df.copy()
+        vix3m_df["value"] = vix3m_df["value"] + 2.5
+        surf = compute_vol_surface_analytics(sp_df, vix_df, vix3m_df)
+        self.assertEqual(surf["current"]["vix3m_source"], "live_vix3m")
+
+        # 4. Data provenance status endpoint
+        st_ds, ds_status = api_service.handle_data_status()
+        self.assertEqual(st_ds, 200)
+        json.dumps(ds_status, allow_nan=False)
+        self.assertIn("alpaca_data", get_provider_status())
+
 
 if __name__ == "__main__":
     unittest.main()

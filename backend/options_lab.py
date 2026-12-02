@@ -99,30 +99,49 @@ def bs_price_greeks(
 def compute_vol_surface_analytics(
     spot_df: pd.DataFrame,
     vix_df: Optional[pd.DataFrame] = None,
+    vix3m_df: Optional[pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """Compute strictly causal 20D RV, Implied Vol, VIX3M term slope, and Variance Risk Premium."""
-    if vix_df is not None:
-        merged, _, _ = align_datasets({"spot": (spot_df, "Spot"), "vix": (vix_df, "VIX")}, min_overlap=40)
-        dates = merged["observation_date"].iloc[1:].reset_index(drop=True)
-        prices = merged["spot"].to_numpy(dtype=float)
-        rets = merged["spot"].pct_change().iloc[1:].to_numpy(dtype=float)
-        iv = np.clip(merged["vix"].iloc[1:].to_numpy(dtype=float) / 100.0, 0.06, 1.20)
-    else:
-        dates = spot_df["observation_date"].iloc[1:].reset_index(drop=True)
-        prices = spot_df["value"].to_numpy(dtype=float)
-        rets = spot_df["value"].pct_change().iloc[1:].to_numpy(dtype=float)
-        rv_raw = (pd.Series(rets).rolling(20, min_periods=5).std() * np.sqrt(252.0)).bfill().to_numpy(dtype=float)
-        iv = np.clip(rv_raw * 1.15 + 0.025, 0.09, 1.0)
+    vix3m_source = "estimated"
+    if vix_df is not None and vix3m_df is not None:
+        try:
+            merged, _, _ = align_datasets(
+                {"spot": (spot_df, "Spot"), "vix": (vix_df, "VIX"), "vix3m": (vix3m_df, "VIX3M")},
+                min_overlap=40,
+            )
+            dates = merged["observation_date"].iloc[1:].reset_index(drop=True)
+            prices = merged["spot"].to_numpy(dtype=float)
+            rets = merged["spot"].pct_change().iloc[1:].to_numpy(dtype=float)
+            iv = np.clip(merged["vix"].iloc[1:].to_numpy(dtype=float) / 100.0, 0.06, 1.20)
+            vix3m = np.clip(merged["vix3m"].iloc[1:].to_numpy(dtype=float) / 100.0, 0.06, 1.20)
+            vix3m_source = "live_vix3m"
+        except ValueError:
+            vix3m_df = None
+
+    if vix3m_source != "live_vix3m":
+        if vix_df is not None:
+            merged, _, _ = align_datasets({"spot": (spot_df, "Spot"), "vix": (vix_df, "VIX")}, min_overlap=40)
+            dates = merged["observation_date"].iloc[1:].reset_index(drop=True)
+            prices = merged["spot"].to_numpy(dtype=float)
+            rets = merged["spot"].pct_change().iloc[1:].to_numpy(dtype=float)
+            iv = np.clip(merged["vix"].iloc[1:].to_numpy(dtype=float) / 100.0, 0.06, 1.20)
+        else:
+            dates = spot_df["observation_date"].iloc[1:].reset_index(drop=True)
+            prices = spot_df["value"].to_numpy(dtype=float)
+            rets = spot_df["value"].pct_change().iloc[1:].to_numpy(dtype=float)
+            rv_raw = (pd.Series(rets).rolling(20, min_periods=5).std() * np.sqrt(252.0)).bfill().to_numpy(dtype=float)
+            iv = np.clip(rv_raw * 1.15 + 0.025, 0.09, 1.0)
+
+        # Strictly causal 60D implied-vol anchor as VIX3M fallback when live ^VIX3M unavailable
+        iv_60 = pd.Series(iv).rolling(60, min_periods=10).mean().to_numpy(dtype=float)
+        iv_60 = np.where(np.isfinite(iv_60), iv_60, iv)
+        vix3m = np.clip(0.55 * iv_60 + 0.45 * iv + 0.014, 0.09, 0.95)
 
     rv_series = pd.Series(rets).rolling(20, min_periods=5).std() * np.sqrt(252.0)
     rv = rv_series.to_numpy(dtype=float)
     first_rv = float(rv[np.isfinite(rv)][0]) if np.any(np.isfinite(rv)) else 0.15
     rv = np.where(np.isfinite(rv), rv, first_rv)
 
-    # Strictly causal 60D implied-vol anchor as VIX3M proxy (mean-reverts slower than spot VIX)
-    iv_60 = pd.Series(iv).rolling(60, min_periods=10).mean().to_numpy(dtype=float)
-    iv_60 = np.where(np.isfinite(iv_60), iv_60, iv)
-    vix3m = np.clip(0.55 * iv_60 + 0.45 * iv + 0.014, 0.09, 0.95)
     term_ratio = iv / np.maximum(vix3m, 1e-4)  # > 1.0 = backwardation (stress), < 1.0 = contango (normal)
 
     # Variance Risk Premium in vol-points^2 (annualized %^2) and vol spread (IV - RV in %)
@@ -146,6 +165,7 @@ def compute_vol_surface_analytics(
             "term_state": "Backwardation (Stress)" if cur_ratio > 1.0 else "Contango (Calm)",
             "vrp_spread_pct": round(_safe_float(vrp_spread_pct[-1]), 2),
             "vrp_var_pts": round(_safe_float(vrp_var[-1]), 1),
+            "vix3m_source": vix3m_source,
         },
         "series": {
             "dates": [dates.iloc[i].strftime("%Y-%m-%d") for i in sl],
