@@ -176,8 +176,8 @@ def _run_em_single(
     Y: np.ndarray,
     K: int,
     seed: int,
-    max_iter: int = 80,
-    tol: float = 1e-4,
+    max_iter: int = 55,
+    tol: float = 5e-4,
     var_floor: float = 1e-3,
 ) -> Dict[str, Any]:
     """Run fast Rabiner-scaled Baum-Welch EM from one deterministic seed."""
@@ -212,16 +212,14 @@ def _run_em_single(
         new_A /= new_A.sum(axis=1, keepdims=True)
 
         gamma_sum = gamma.sum(axis=0)
-        new_means = means.copy()
-        new_vars = vars_.copy()
-        for k in range(K):
-            if gamma_sum[k] > 1e-6:
-                w = gamma[:, k] / gamma_sum[k]
-                mu_k = w @ Y
-                diff = Y - mu_k[None, :]
-                var_k = w @ (diff ** 2)
-                new_means[k] = mu_k
-                new_vars[k] = np.maximum(var_k, var_floor)
+        safe_gsum = np.maximum(gamma_sum, 1e-12)
+        W = gamma / safe_gsum[None, :]  # (T, K)
+        cand_means = W.T @ Y            # (K, D)
+        cand_sq = W.T @ (Y ** 2)        # (K, D)
+        cand_vars = np.maximum(cand_sq - cand_means ** 2, var_floor)
+        valid_k = gamma_sum > 1e-6
+        new_means = np.where(valid_k[:, None], cand_means, means)
+        new_vars = np.where(valid_k[:, None], cand_vars, vars_)
 
         pi0, A, means, vars_ = new_pi0, new_A, new_means, new_vars
 
@@ -254,7 +252,7 @@ def fit_gaussian_hmm(
     rolling_vol: np.ndarray,
     n_states: int = 3,
     n_starts: int = 3,
-    max_iter: int = 80,
+    max_iter: int = 55,
 ) -> GaussianHMMResult:
     """Fit a canonicalized 2D Gaussian HMM on [daily_return, log(rolling_vol)]."""
     ret_arr = np.asarray(returns, dtype=float)
