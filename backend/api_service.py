@@ -67,6 +67,7 @@ from plugins import PLUGINS
 from portfolio_accounting import build_portfolio_accounting_report
 from portfolio_backtest import run_portfolio_backtest, run_robustness_audit
 from portfolio_manager import PortfolioManager
+from realtime_providers import RealtimeMarketHub
 from reports import generate_markdown_tear_sheet
 from storage import TerminalStorage
 from stress_test import run_shock_monte_carlo
@@ -89,6 +90,7 @@ class DatasetRegistry:
         resolved_cache = cache_dir or os.path.join(base_dir, "data", "cache")
         self.storage = TerminalStorage(resolved_db)
         self.feeds = MarketDataFeedManager(resolved_cache)
+        self.realtime = RealtimeMarketHub(self.feeds)
         self.paper = PaperTradingEngine(resolved_db)
         self.portfolios = PortfolioManager(resolved_db)
         self.auth = WorkspaceAuthManager(resolved_db)
@@ -1112,6 +1114,7 @@ def handle_data_status() -> Tuple[int, Dict[str, Any]]:
         "all_core_live": all_live,
         "as_of_date": sp_meta.get("max_date", ""),
         "providers": get_provider_status(),
+        "quote_cache": REGISTRY.realtime.cache.stats(),
         "core_datasets": [
             {
                 "id": d["id"],
@@ -1130,8 +1133,9 @@ def handle_data_status() -> Tuple[int, Dict[str, Any]]:
 def handle_data_refresh(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     force = bool(body.get("force_refresh", True))
     res = REGISTRY.hydrate_live_core_datasets(force_refresh=force)
+    fred_res = REGISTRY.realtime.get_fred_macro_snapshot(force_refresh=force, allow_network=True)
     _, status = handle_data_status()
-    return 200, {**res, **status}
+    return 200, {**res, **status, "fred_macro_available": fred_res.get("available", False)}
 
 
 def handle_copilot(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
@@ -1539,6 +1543,10 @@ def handle_ticker_context(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
             raw_sym = "SP500"
         allow_net = str(params.get("allow_network", "true")).lower() not in ("0", "false", "no")
         ctx = REGISTRY.context.get_ticker_context(raw_sym, df=df, display_name=display_name, allow_network=allow_net)
+        intel = REGISTRY.realtime.get_symbol_intelligence(raw_sym, local_df=df, allow_network=allow_net)
+        ctx["intelligence"] = intel
+        if (not ctx.get("news")) and intel.get("news"):
+            ctx["news"] = intel["news"]
         return 200, ctx
     except ValueError as exc:
         return 400, {"error": str(exc)}
@@ -1970,3 +1978,102 @@ def handle_share_revoke(share_id: str, workspace_id: str = "default") -> Tuple[i
     if not ok:
         return 404, {"error": f"Share snapshot '{share_id}' not found."}
     return 200, {"revoked": True, "shares": REGISTRY.briefings.list_shares(workspace_id)}
+
+
+# ---------------- v12.5 Real-Time Quotes, Finnhub Intelligence, FRED Macro & Dividend Auto-Sync ----------------
+
+
+def _lookup_local_df_by_symbol(sym: str) -> Optional[pd.DataFrame]:
+    clean = (sym or "").strip().upper()
+    avail = _all_available_datasets()
+    if clean in COMPANION_FALLBACK_MAP and COMPANION_FALLBACK_MAP[clean] in avail:
+        return avail[COMPANION_FALLBACK_MAP[clean]][0]
+    slug = re.sub(r"[^a-z0-9]+", "_", clean.lower()).strip("_")
+    for candidate in (slug, f"{slug}_live", f"{slug}_macro"):
+        if candidate in avail:
+            return avail[candidate][0]
+    return None
+
+
+def _lookup_dataset_meta(ds_id: str) -> Optional[Dict[str, Any]]:
+    for d in REGISTRY.list_datasets():
+        if d["id"] == ds_id:
+            return d
+    return None
+
+
+def handle_live_quotes(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        raw_syms = str(params.get("symbols") or "").strip()
+        if raw_syms:
+            symbols = [s.strip() for s in raw_syms.split(",") if s.strip()]
+        else:
+            symbols = ["SP500", "QQQ", "NVDA", "AAPL", "TLT", "GLD", "BTC-USD", "^VIX"]
+        allow_net = str(params.get("allow_network", "true")).lower() not in ("0", "false", "no")
+        force = str(params.get("refresh", "false")).lower() in ("1", "true", "yes")
+        data = REGISTRY.realtime.get_live_quotes(
+            symbols=symbols,
+            local_lookup=_lookup_local_df_by_symbol,
+            allow_network=allow_net,
+            force_refresh=force,
+        )
+        return 200, data
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_market_intelligence(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        sym = str(params.get("symbol") or "").strip()
+        ds_id = str(params.get("dataset") or "").strip()
+        df = None
+        if ds_id:
+            try:
+                df, ds_name = REGISTRY.get_dataset_df(ds_id)
+                if not sym:
+                    m = re.search(r"\(([A-Z0-9._^-]{1,12})\)", ds_name)
+                    sym = m.group(1) if m else ("SP500" if ds_id == "sp500" else ds_id.replace("_macro", "").upper())
+            except ValueError:
+                pass
+        if not sym:
+            sym = "SP500"
+        if df is None:
+            df = _lookup_local_df_by_symbol(sym)
+        allow_net = str(params.get("allow_network", "true")).lower() not in ("0", "false", "no")
+        force = str(params.get("refresh", "false")).lower() in ("1", "true", "yes")
+        intel = REGISTRY.realtime.get_symbol_intelligence(sym, local_df=df, allow_network=allow_net, force_refresh=force)
+        return 200, intel
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_fred_macro(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        allow_net = str(params.get("allow_network", "true")).lower() not in ("0", "false", "no")
+        force = str(params.get("refresh", "false")).lower() in ("1", "true", "yes")
+        snap = REGISTRY.realtime.get_fred_macro_snapshot(force_refresh=force, allow_network=allow_net)
+        return 200, snap
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_sync_dividends(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        avail = _all_available_datasets()
+        pid = int(body.get("portfolio_id") or REGISTRY.portfolios.ensure_default_portfolio(avail, workspace_id=workspace_id))
+        allow_net = bool(body.get("allow_network", True))
+        lookback_days = int(body.get("lookback_days", 365))
+        res = REGISTRY.realtime.sync_portfolio_dividends(
+            portfolio_manager=REGISTRY.portfolios,
+            portfolio_id=pid,
+            workspace_id=workspace_id,
+            dataset_meta_lookup=_lookup_dataset_meta,
+            allow_network=allow_net,
+            lookback_days=lookback_days,
+        )
+        st_acc, acc = handle_portfolio_accounting({"portfolio_id": pid}, workspace_id=workspace_id)
+        if st_acc == 200:
+            res["accounting"] = acc
+        return 200, res
+    except ValueError as exc:
+        return 400, {"error": str(exc)}

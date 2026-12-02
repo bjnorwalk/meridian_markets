@@ -122,8 +122,13 @@ def get_openapi_spec() -> Dict[str, Any]:
             },
             "/api/ticker/context": {"get": {"summary": "Phase 11: 52-week range, risk tier & live Yahoo Finance news headlines", "responses": {"200": {"description": "Ticker context"}}}},
             "/api/simple/pulse": {"get": {"summary": "Phase 12: Guided Everyday Investor Market Weather, outlook & news", "responses": {"200": {"description": "Guided pulse payload"}}}},
-            "/api/data/status": {"get": {"summary": "Real-time provider health (Alpaca, Yahoo, FRED) & core dataset provenance", "responses": {"200": {"description": "Data status"}}}},
-            "/api/data/refresh": {"post": {"summary": "Force refresh core benchmark & macro series from live Alpaca/Yahoo feeds", "responses": {"200": {"description": "Hydration summary"}}}},
+            "/api/data/status": {"get": {"summary": "Real-time provider health (Alpaca, Yahoo, FRED, Finnhub) & core dataset provenance", "responses": {"200": {"description": "Data status"}}}},
+            "/api/data/refresh": {"post": {"summary": "Force refresh core benchmark & macro series from live Alpaca/Yahoo/FRED feeds", "responses": {"200": {"description": "Hydration summary"}}}},
+            "/api/quotes/live": {"get": {"summary": "v12.5: Batch real-time quotes via Alpaca Snapshots, Finnhub, Coinbase & Yahoo with shared TTL cache", "responses": {"200": {"description": "Live batch quotes"}}}},
+            "/api/quotes/stream": {"get": {"summary": "v12.5: Server-Sent Events (SSE) real-time quote stream for ticker tape & hero price", "responses": {"200": {"description": "SSE quote stream"}}}},
+            "/api/market/intelligence": {"get": {"summary": "v12.5: Finnhub company profile, valuation metrics, upcoming earnings & news", "responses": {"200": {"description": "Market intelligence"}}}},
+            "/api/macro/fred": {"get": {"summary": "v12.5: FRED Macro Regime Pack (T10Y2Y, BAMLH0A0HYM2, DGS10, DTWEXBGS + stress score)", "responses": {"200": {"description": "FRED macro regime snapshot"}}}},
+            "/api/portfolio/sync-dividends": {"post": {"summary": "v12.5: Idempotently auto-sync real corporate dividends & splits into portfolio ledger", "responses": {"200": {"description": "Dividend sync summary"}}}},
         },
     }
 

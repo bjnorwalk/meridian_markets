@@ -3101,3 +3101,123 @@ body.surface-guided .simple-lw-wrap {
     .te-rail-spacer, .te-rail-divider { display: none; }
     .te-rail-btn::after { display: none; }
 }
+
+/* ============================================================================
+   v12.5 Real-Time SSE Tick Flashes, FRED Macro Strip & Finnhub Intel Strip
+   ============================================================================ */
+.macro-fred-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 7px 18px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: rgba(10, 14, 21, 0.55);
+    backdrop-filter: blur(8px);
+}
+body.theme-light .macro-fred-strip {
+    background: rgba(246, 244, 238, 0.85);
+}
+.macro-fred-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+.macro-fred-tag {
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+}
+.macro-fred-backdrop {
+    font-size: 11px;
+    font-weight: 600;
+}
+.macro-fred-items {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.macro-fred-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border-subtle);
+    background: rgba(255, 255, 255, 0.02);
+    font-size: 11px;
+}
+.macro-fred-lbl {
+    color: var(--text-muted);
+    font-size: 10px;
+}
+.macro-fred-val {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+.macro-fred-st {
+    font-size: 10px;
+}
+
+.intel-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px dashed var(--border-subtle);
+}
+.intel-strip-badge {
+    font-size: 9.5px;
+    letter-spacing: 0.1em;
+    color: var(--text-muted);
+    padding: 2px 7px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+}
+.intel-strip-items {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.intel-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+}
+.intel-chip-lbl {
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+}
+.intel-chip-val {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+.intel-chip-earn {
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 91, 26, 0.35);
+    background: rgba(255, 91, 26, 0.08);
+}
+
+@keyframes tickFlashUp {
+    0% { background-color: rgba(45, 212, 160, 0.28); border-color: rgba(45, 212, 160, 0.65); }
+    100% { background-color: transparent; }
+}
+@keyframes tickFlashDown {
+    0% { background-color: rgba(244, 63, 94, 0.28); border-color: rgba(244, 63, 94, 0.65); }
+    100% { background-color: transparent; }
+}
+.tape-pill.tick-flash-up { animation: tickFlashUp 0.65s ease-out; }
+.tape-pill.tick-flash-down { animation: tickFlashDown 0.65s ease-out; }

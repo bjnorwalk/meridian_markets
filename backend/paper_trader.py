@@ -125,11 +125,30 @@ class AlpacaPaperBroker:
 
 
 def create_default_broker() -> Any:
-    key = (os.environ.get("ALPACA_API_KEY") or os.environ.get("APCA_API_KEY_ID") or "").strip()
-    secret = (os.environ.get("ALPACA_SECRET_KEY") or os.environ.get("APCA_API_SECRET_KEY") or "").strip()
+    key = (
+        os.environ.get("ALPACA_API_KEY")
+        or os.environ.get("ALPACA_API_KEY_ID")
+        or os.environ.get("APCA_API_KEY_ID")
+        or os.environ.get("ALPACA_KEY")
+        or ""
+    ).strip()
+    secret = (
+        os.environ.get("ALPACA_SECRET_KEY")
+        or os.environ.get("ALPACA_API_SECRET_KEY")
+        or os.environ.get("APCA_API_SECRET_KEY")
+        or os.environ.get("ALPACA_SECRET")
+        or ""
+    ).strip()
     live_flag = str(os.environ.get("ALPACA_PAPER_LIVE", "")).lower() in ("1", "true", "yes")
+    raw_base = (
+        os.environ.get("ALPACA_API_BASE_URL")
+        or os.environ.get("ALPACA_BROKER_API_BASE_URL")
+        or "https://paper-api.alpaca.markets"
+    ).strip().rstrip("/")
+    if raw_base.endswith("/v2"):
+        raw_base = raw_base[:-3]
     if key and secret and live_flag:
-        return AlpacaPaperBroker(key, secret)
+        return AlpacaPaperBroker(key, secret, base_url=raw_base or "https://paper-api.alpaca.markets")
     return SimulatedPaperBroker()
 
 

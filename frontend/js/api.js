@@ -139,6 +139,16 @@ export const createShareSnapshot = (payload) => postJson("/api/shares", payload)
 export const resolveShareSnapshot = (token) => requestJson(`/api/shares/${encodeURIComponent(token)}`);
 export const revokeShareSnapshot = (id) => requestJson(`/api/shares/${encodeURIComponent(id)}`, { method: "DELETE" });
 
+// v12.5 Real-Time Quotes (SSE), Finnhub Market Intelligence, FRED Macro Pack & Corporate Dividend Sync
+export const fetchLiveQuotes = (symbols = []) =>
+    requestJson(`/api/quotes/live${buildQuery({ symbols: Array.isArray(symbols) ? symbols.join(",") : symbols })}`);
+export const getQuoteStreamUrl = (symbols = [], interval = 15) =>
+    `${API_BASE}/api/quotes/stream${buildQuery({ symbols: Array.isArray(symbols) ? symbols.join(",") : symbols, interval })}`;
+export const fetchMarketIntelligence = (params) => requestJson(`/api/market/intelligence${buildQuery(params)}`);
+export const fetchFredMacro = (refresh = false) =>
+    requestJson(`/api/macro/fred${buildQuery({ refresh: refresh ? "true" : "" })}`);
+export const syncPortfolioDividends = (payload) => postJson("/api/portfolio/sync-dividends", payload);
+
 export function fmtPct(val, decimals = 2, signed = false) {
     if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";
     const pct = Number(val) * 100;

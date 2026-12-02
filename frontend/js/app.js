@@ -68,9 +68,15 @@ import {
     saveExperiment,
     searchTickers,
     showToast,
+    syncPortfolioDividends,
     uploadCsvDataset,
     upsertPortfolioPosition,
 } from "./api.js";
+import {
+    hydrateFredMacroStrip,
+    hydrateMarketIntelStrip,
+    startLiveQuoteStream,
+} from "./liveQuotes.js";
 import {
     appendCopilotTurn,
     renderDriftPanel,
@@ -935,6 +941,7 @@ async function refreshDashboard(triggerSubModels = true) {
         renderKpis(data);
         renderLegendAndMethodology(data);
         renderHeroStage(data);
+        hydrateMarketIntelStrip("pro-intel-strip", { dataset: state.dataset });
         renderStateGraph(
             document.getElementById("state-graph-container"),
             document.getElementById("graph-inspector"),
@@ -1840,6 +1847,13 @@ function wireEvents() {
                     }
                 });
             });
+            // Subscribe to live SSE quote ticks for all watchlist symbols
+            startLiveQuoteStream({
+                tapeContainerId: "pro-pulse-tape",
+                symbolAttr: "data-pt-sym",
+                symbols: items.map((it) => it.symbol),
+                interval: 15,
+            });
         } catch {
             // Keep non-blocking
         }
@@ -1947,6 +1961,7 @@ function wireEvents() {
 
     syncProAuthUi();
     refreshProPulseTape();
+    hydrateFredMacroStrip("pro-fred-strip");
 
     // Direction 1 & 4: Tools Popover, Living Regime Aura Toggle, Live Data Refresh & Specular Hover
     const toolsWrap = document.getElementById("tools-menu-wrap");
@@ -2521,6 +2536,33 @@ function wireEvents() {
                 btn.disabled = (state.lastPortfolioView.rebalance_ticket?.order_count || 0) === 0;
             }
             await refreshPortfolioAccounting();
+        }
+    });
+
+    // v12.5 One-Click Real Corporate Dividend Auto-Sync
+    document.getElementById("pv-sync-div-btn")?.addEventListener("click", async () => {
+        const btn = document.getElementById("pv-sync-div-btn");
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "Syncing...";
+        }
+        try {
+            const res = await syncPortfolioDividends({
+                portfolio_id: state.activePortfolioId || "",
+                lookback_days: 365,
+            });
+            await refreshPortfolioAccounting();
+            const msg = res.synced_count
+                ? `Synced ${res.synced_count} real dividend payouts (${fmtCurrency(res.total_dividend_cash)}).`
+                : `Dividends up to date (${res.skipped_duplicates || 0} already logged).`;
+            showToast(msg, "success");
+        } catch (err) {
+            showToast(`Dividend sync failed: ${err.message}`, "error");
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = "Sync Real Dividends";
+            }
         }
     });
 

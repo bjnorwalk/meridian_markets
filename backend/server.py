@@ -148,6 +148,36 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _serve_quote_sse(self, params: Dict[str, Any]) -> None:
+        """Stream live quotes over Server-Sent Events (SSE) using the shared TTL cache."""
+        interval = max(5.0, min(float(params.get("interval", 15)), 60.0))
+        max_events_raw = params.get("max_events")
+        max_events = max(1, min(int(max_events_raw), 200)) if max_events_raw not in (None, "") else 40
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-store")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        for idx in range(max_events):
+            st, payload = api_service.handle_live_quotes(params)
+            if st != 200:
+                break
+            chunk = f"event: quotes\ndata: {json.dumps(payload, separators=(',', ':'), allow_nan=False)}\n\n".encode("utf-8")
+            try:
+                self.wfile.write(chunk)
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                break
+            if idx + 1 >= max_events:
+                break
+            # Sleep in short slices so disconnect/shutdown exits promptly
+            end_t = time.monotonic() + interval
+            while time.monotonic() < end_t:
+                time.sleep(min(0.5, max(0.05, end_t - time.monotonic())))
+
     def _serve_static(self, req_path: str) -> None:
         rel = req_path.lstrip("/")
         if not rel or rel in ("/", "terminal", "terminal/", "pro", "pro/"):
@@ -220,9 +250,17 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/api/health", "/health"):
-            self._send_json(200, {"status": "ok", "version": "12.0"})
+            self._send_json(200, {"status": "ok", "version": "12.5"})
         elif path == "/api/data/status":
             self._send_json(*api_service.handle_data_status())
+        elif path == "/api/quotes/live":
+            self._send_json(*api_service.handle_live_quotes(params))
+        elif path == "/api/quotes/stream":
+            self._serve_quote_sse(params)
+        elif path == "/api/market/intelligence":
+            self._send_json(*api_service.handle_market_intelligence(params))
+        elif path == "/api/macro/fred":
+            self._send_json(*api_service.handle_fred_macro(params))
         elif path == "/api/auth/me":
             self._send_json(*api_service.handle_auth_me(self._extract_session_token()))
         elif path == "/api/watchlist":
@@ -484,6 +522,12 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(st, {"error": err})
                 return
             self._send_json(*api_service.handle_portfolio_delete_transaction(body, workspace_id=ws_id))
+        elif path == "/api/portfolio/sync-dividends":
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_portfolio_sync_dividends(body, workspace_id=ws_id))
         elif path == "/api/briefings/channels":
             st, ws_id, err = self._resolve_workspace("researcher")
             if st != 200:
@@ -576,12 +620,18 @@ def run(host: str = "127.0.0.1", port: int | None = None) -> None:
     listen_host = os.environ.get("HOST", host)
     # Hydrate real core market series (SP500, QQQ, TLT, GLD, VIX, VIX3M) from Alpaca/Yahoo before serving
     hyd = api_service.REGISTRY.hydrate_live_core_datasets(force_refresh=False)
-    print(f"[REGIME v12.0] Hydrated {hyd.get('count', 0)} live core market series: {hyd.get('hydrated', [])}")
+    print(f"[REGIME v12.5] Hydrated {hyd.get('count', 0)} live core market series: {hyd.get('hydrated', [])}")
+    # Pre-warm FRED Macro Regime Pack (T10Y2Y, BAMLH0A0HYM2, DGS10, DTWEXBGS) asynchronously
+    threading.Thread(
+        target=lambda: api_service.REGISTRY.realtime.get_fred_macro_snapshot(force_refresh=False, allow_network=True),
+        name="fred-macro-warmup",
+        daemon=True,
+    ).start()
     eod_hour = int(os.environ.get("REGIME_EOD_UTC_HOUR", "21"))
     scheduler = DailyBriefingScheduler(api_service.run_scheduled_eod_briefings, utc_hour=eod_hour)
     scheduler.start()
     httpd = ThreadingHTTPServer((listen_host, listen_port), QuantDashboardHandler)
-    print(f"REGIME Quant Terminal v12.0 running at http://{listen_host}:{listen_port} (EOD scheduler @{eod_hour:02d}:00 UTC)")
+    print(f"REGIME Quant Terminal v12.5 running at http://{listen_host}:{listen_port} (EOD scheduler @{eod_hour:02d}:00 UTC)")
     print(f"Guided Investor View: http://{listen_host}:{listen_port}/simple")
     print(f"OpenAPI Docs: http://{listen_host}:{listen_port}/api/docs")
     print(f"Serving frontend from: {FRONTEND_DIR}")
