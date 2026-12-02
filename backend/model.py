@@ -565,7 +565,7 @@ def classify_series(
                 state_sequence.append("Low-Vol Bull")
     elif regime_mode in ("hmm_3", "hmm_4"):
         n_states = 3 if regime_mode == "hmm_3" else 4
-        hmm_result = fit_gaussian_hmm(returns, roll_vol, n_states=n_states, n_starts=3, max_iter=80)
+        hmm_result = fit_gaussian_hmm(returns, roll_vol, n_states=n_states, n_starts=2, max_iter=55)
         state_sequence = [states[idx].name for idx in hmm_result.viterbi_states]
     elif regime_mode in ("t_hmm_3", "t_hmm_4"):
         n_states = 3 if regime_mode == "t_hmm_3" else 4
