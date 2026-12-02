@@ -29,6 +29,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import pandas as pd
 
 from auth_workspaces import WorkspaceAuthManager
+from briefings_and_shares import BriefingAndShareManager, compose_eod_briefing
 from copilot import run_grounded_copilot
 from cross_market import compute_cross_market_analysis, compute_macro_conditioned_transitions
 from data_feeds import (
@@ -93,6 +94,7 @@ class DatasetRegistry:
         self.auth = WorkspaceAuthManager(resolved_db)
         self.users = UserAuthManager(resolved_db)
         self.context = MarketContextManager(resolved_db)
+        self.briefings = BriefingAndShareManager(resolved_db)
 
         self._load_default_and_persisted()
 
@@ -1741,3 +1743,230 @@ def handle_portfolio_delete_transaction(body: Dict[str, Any], workspace_id: str 
         return 200, {"deleted": True, "transaction_id": tx_id, **report}
     except ValueError as exc:
         return 400, {"error": str(exc)}
+
+
+# ---------------- Phase 14: EOD Briefings, Alert Channels & Signed Share Snapshots ----------------
+
+def _build_workspace_eod_briefing(
+    params: Dict[str, Any],
+    workspace_id: str = "default",
+    evaluate_rules: bool = True,
+) -> Dict[str, Any]:
+    ds_id = str(params.get("dataset") or "sp500")
+    st_p, pulse = handle_simple_pulse({"dataset": ds_id, "allow_network": "false"}, workspace_id=workspace_id)
+    pulse_data = pulse if st_p == 200 else {}
+
+    st_ov, ov = handle_portfolio_overview(
+        {"dataset": ds_id, "portfolio_id": params.get("portfolio_id") or ""},
+        workspace_id=workspace_id,
+    )
+    ov_data = ov if st_ov == 200 else None
+
+    acct_data = None
+    if ov_data is not None:
+        st_ac, ac = handle_portfolio_accounting(
+            {"dataset": ds_id, "portfolio_id": (ov_data.get("portfolio") or {}).get("id") or ""},
+            workspace_id=workspace_id,
+        )
+        if st_ac == 200:
+            acct_data = ac
+
+    triggered: List[Dict[str, Any]] = []
+    if evaluate_rules:
+        st_ev, ev_res = handle_evaluate_alerts({"send_webhooks": False})
+        if st_ev == 200:
+            triggered.extend(ev_res.get("triggered") or [])
+
+    # Automatic portfolio drift & drawdown guards in the EOD brief
+    if ov_data is not None:
+        ticket = ov_data.get("rebalance_ticket") or {}
+        max_drift = float(ticket.get("max_abs_drift") or 0.0)
+        if max_drift >= 0.05:
+            triggered.append({
+                "rule_name": "Portfolio Drift Guard (>= 5%)",
+                "message": f"Max sleeve drift reached {max_drift * 100:.1f}% ({ticket.get('order_count', 0)} rebalance orders suggested).",
+            })
+        s = ov_data.get("summary") or {}
+        if float(s.get("day_pnl_pct") or 0.0) <= -0.025:
+            triggered.append({
+                "rule_name": "Portfolio Daily Drawdown Guard",
+                "message": f"Portfolio marked {float(s.get('day_pnl_pct', 0.0)) * 100:.2f}% on the latest session.",
+            })
+
+    eval_date = str(params.get("eval_date") or "").strip() or None
+    return compose_eod_briefing(
+        pulse=pulse_data,
+        portfolio_overview=ov_data,
+        accounting=acct_data,
+        triggered_alerts=triggered,
+        eval_date=eval_date,
+    )
+
+
+def handle_briefing_preview(params: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        briefing = _build_workspace_eod_briefing(params, workspace_id=workspace_id, evaluate_rules=False)
+        return 200, {
+            "briefing": briefing,
+            "channels": REGISTRY.briefings.list_channels(workspace_id),
+            "deliveries": REGISTRY.briefings.list_deliveries(workspace_id, limit=25),
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_briefing_channels_list(workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    return 200, {
+        "channels": REGISTRY.briefings.list_channels(workspace_id),
+        "deliveries": REGISTRY.briefings.list_deliveries(workspace_id, limit=25),
+    }
+
+
+def handle_briefing_channel_create(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        ch = REGISTRY.briefings.create_channel(
+            workspace_id=workspace_id,
+            name=str(body.get("name") or ""),
+            channel_type=str(body.get("channel_type") or "discord"),
+            target=str(body.get("target") or ""),
+            include_eod_briefing=bool(body.get("include_eod_briefing", True)),
+        )
+        return 200, {
+            "channel": ch,
+            "channels": REGISTRY.briefings.list_channels(workspace_id),
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_briefing_channel_delete(channel_id: int, workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    deleted = REGISTRY.briefings.delete_channel(workspace_id, channel_id)
+    if not deleted:
+        return 404, {"error": f"Channel {channel_id} not found."}
+    return 200, {"deleted": True, "channels": REGISTRY.briefings.list_channels(workspace_id)}
+
+
+def handle_briefing_run(
+    body: Dict[str, Any],
+    workspace_id: str = "default",
+    poster: Optional[Callable[[str, Dict[str, Any]], int]] = None,
+) -> Tuple[int, Dict[str, Any]]:
+    try:
+        briefing = _build_workspace_eod_briefing(body, workspace_id=workspace_id, evaluate_rules=True)
+        dry_run = bool(body.get("dry_run", False))
+        kind = str(body.get("delivery_kind") or "eod_briefing")
+        dispatch = REGISTRY.briefings.dispatch_briefing(
+            workspace_id=workspace_id,
+            briefing=briefing,
+            delivery_kind=kind,
+            dry_run=dry_run,
+            poster=poster,
+        )
+        return 200, {
+            "briefing": briefing,
+            "dispatch": dispatch,
+            "deliveries": REGISTRY.briefings.list_deliveries(workspace_id, limit=25),
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def run_scheduled_eod_briefings(dry_run: bool = False) -> Dict[str, Any]:
+    """Run idempotent post-close EOD briefings across all workspaces with enabled channels."""
+    workspaces = REGISTRY.briefings.list_all_enabled_workspaces()
+    if not workspaces:
+        workspaces = ["default"]
+    summary: List[Dict[str, Any]] = []
+    for ws in workspaces:
+        st, res = handle_briefing_run({"dry_run": dry_run}, workspace_id=ws)
+        if st == 200:
+            summary.append({
+                "workspace_id": ws,
+                "sent": res["dispatch"]["sent_count"],
+                "skipped_duplicates": res["dispatch"]["skipped_duplicate_count"],
+            })
+    return {"workspaces_processed": len(summary), "results": summary}
+
+
+def handle_share_create(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        stype = str(body.get("snapshot_type") or "portfolio_brief").strip().lower()
+        mask_dollars = bool(body.get("mask_dollars", False))
+        exp_raw = body.get("expires_in_days", 30)
+        expires_in_days = int(exp_raw) if exp_raw not in (None, "", 0, "0") else None
+
+        if stype == "portfolio_brief":
+            st_ov, ov = handle_portfolio_overview(body, workspace_id=workspace_id)
+            if st_ov != 200:
+                return st_ov, ov
+            st_cr, cr = handle_portfolio_crash_test(body, workspace_id=workspace_id)
+            st_ac, ac = handle_portfolio_accounting(body, workspace_id=workspace_id)
+            pf_name = (ov.get("portfolio") or {}).get("name") or "Portfolio"
+            title = str(body.get("title") or f"{pf_name} — Regime & Health Brief")
+            payload = {
+                "portfolio": ov.get("portfolio"),
+                "summary": ov.get("summary"),
+                "health": ov.get("health"),
+                "holdings": ov.get("holdings"),
+                "crash_test": cr if st_cr == 200 else None,
+                "accounting": {
+                    "twr_xirr": ac.get("twr_xirr"),
+                    "overlap_xray": ac.get("overlap_xray"),
+                    "tax_loss_harvesting": ac.get("tax_loss_harvesting"),
+                } if st_ac == 200 else None,
+            }
+        elif stype == "regime_brief":
+            st_p, pulse = handle_simple_pulse(
+                {"dataset": body.get("dataset") or "sp500", "regime_mode": body.get("regime_mode") or "returns_3", "allow_network": "false"},
+                workspace_id=workspace_id,
+            )
+            if st_p != 200:
+                return st_p, pulse
+            ds_name = (pulse.get("dataset") or {}).get("name") or "Market"
+            title = str(body.get("title") or f"{ds_name} — Regime Outlook Brief")
+            payload = {
+                "dataset": pulse.get("dataset"),
+                "metadata": pulse.get("metadata"),
+                "weather": pulse.get("weather"),
+                "outlook_10d": pulse.get("outlook_10d"),
+                "recommendations": pulse.get("recommendations"),
+                "context": {
+                    "risk_tier": (pulse.get("context") or {}).get("risk_tier"),
+                    "vol_20d": (pulse.get("context") or {}).get("vol_20d"),
+                    "low_52w": (pulse.get("context") or {}).get("low_52w"),
+                    "high_52w": (pulse.get("context") or {}).get("high_52w"),
+                },
+            }
+        else:
+            raise ValueError("snapshot_type must be 'portfolio_brief' or 'regime_brief'.")
+
+        created = REGISTRY.briefings.create_share_snapshot(
+            workspace_id=workspace_id,
+            title=title,
+            snapshot_type=stype,
+            payload=payload,
+            mask_dollars=mask_dollars,
+            expires_in_days=expires_in_days,
+        )
+        return 200, {
+            "share": created,
+            "shares": REGISTRY.briefings.list_shares(workspace_id),
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_share_list(workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    return 200, {"shares": REGISTRY.briefings.list_shares(workspace_id)}
+
+
+def handle_share_resolve(token: str) -> Tuple[int, Dict[str, Any]]:
+    """Public strictly read-only snapshot resolver — never exposes or mutates creator workspace."""
+    return REGISTRY.briefings.resolve_share_token(token)
+
+
+def handle_share_revoke(share_id: str, workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    ok = REGISTRY.briefings.revoke_share(workspace_id, share_id)
+    if not ok:
+        return 404, {"error": f"Share snapshot '{share_id}' not found."}
+    return 200, {"revoked": True, "shares": REGISTRY.briefings.list_shares(workspace_id)}

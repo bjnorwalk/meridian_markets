@@ -129,6 +129,16 @@ export const fetchPortfolioAccounting = (params) => requestJson(`/api/portfolio/
 export const addPortfolioTransaction = (payload) => postJson("/api/portfolio/transactions", payload);
 export const deletePortfolioTransaction = (payload) => postJson("/api/portfolio/transactions/delete", payload);
 
+// Phase 14 (v12.0): Automated Daily EOD Briefings, Multi-Channel Alerts & Signed Read-Only Share Snapshots
+export const fetchBriefingPreview = (params) => requestJson(`/api/briefings/preview${buildQuery(params)}`);
+export const createBriefingChannel = (payload) => postJson("/api/briefings/channels", payload);
+export const deleteBriefingChannel = (id) => requestJson(`/api/briefings/channels/${id}`, { method: "DELETE" });
+export const runEodBriefing = (payload) => postJson("/api/briefings/run", payload);
+export const fetchShares = () => requestJson("/api/shares");
+export const createShareSnapshot = (payload) => postJson("/api/shares", payload);
+export const resolveShareSnapshot = (token) => requestJson(`/api/shares/${encodeURIComponent(token)}`);
+export const revokeShareSnapshot = (id) => requestJson(`/api/shares/${encodeURIComponent(id)}`, { method: "DELETE" });
+
 export function fmtPct(val, decimals = 2, signed = false) {
     if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";
     const pct = Number(val) * 100;

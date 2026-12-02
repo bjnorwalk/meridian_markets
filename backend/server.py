@@ -32,6 +32,7 @@ if BACKEND_DIR not in sys.path:
 FRONTEND_DIR = os.path.abspath(os.path.join(BACKEND_DIR, "..", "frontend"))
 
 import api_service  # noqa: E402
+from briefings_and_shares import DailyBriefingScheduler  # noqa: E402
 from openapi_spec import get_api_docs_html, get_openapi_spec  # noqa: E402
 
 
@@ -219,7 +220,7 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/api/health", "/health"):
-            self._send_json(200, {"status": "ok", "version": "11.1"})
+            self._send_json(200, {"status": "ok", "version": "12.0"})
         elif path == "/api/data/status":
             self._send_json(*api_service.handle_data_status())
         elif path == "/api/auth/me":
@@ -275,6 +276,27 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(st, {"error": err})
                 return
             self._send_json(*api_service.handle_portfolio_accounting(params, workspace_id=ws_id))
+        elif path == "/api/briefings/preview":
+            st, ws_id, err = self._resolve_workspace("viewer")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_briefing_preview(params, workspace_id=ws_id))
+        elif path == "/api/briefings/channels":
+            st, ws_id, err = self._resolve_workspace("viewer")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_briefing_channels_list(workspace_id=ws_id))
+        elif path == "/api/shares":
+            st, ws_id, err = self._resolve_workspace("viewer")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_share_list(workspace_id=ws_id))
+        elif path.startswith("/api/shares/"):
+            token = unquote(path.split("/api/shares/", 1)[1].strip("/"))
+            self._send_json(*api_service.handle_share_resolve(token))
         elif path == "/api/workspaces":
             self._send_json(*api_service.handle_list_workspaces())
         elif path == "/api/lineage":
@@ -462,6 +484,24 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(st, {"error": err})
                 return
             self._send_json(*api_service.handle_portfolio_delete_transaction(body, workspace_id=ws_id))
+        elif path == "/api/briefings/channels":
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_briefing_channel_create(body, workspace_id=ws_id))
+        elif path == "/api/briefings/run":
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_briefing_run(body, workspace_id=ws_id))
+        elif path == "/api/shares":
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_share_create(body, workspace_id=ws_id))
         elif path == "/api/drift":
             self._send_json(*api_service.handle_drift(body))
         elif path == "/api/factors":
@@ -504,6 +544,22 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
                 return
             self._send_json(*api_service.handle_portfolio_delete(int(m_pf.group(1)), workspace_id=ws_id))
             return
+        m_ch = re.match(r"^/api/briefings/channels/(\d+)$", path)
+        if m_ch:
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_briefing_channel_delete(int(m_ch.group(1)), workspace_id=ws_id))
+            return
+        if path.startswith("/api/shares/"):
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            sid = unquote(path.split("/api/shares/", 1)[1].strip("/"))
+            self._send_json(*api_service.handle_share_revoke(sid, workspace_id=ws_id))
+            return
         if path.startswith("/api/watchlist/"):
             st, ws_id, err = self._resolve_workspace("researcher")
             if st != 200:
@@ -520,9 +576,12 @@ def run(host: str = "127.0.0.1", port: int | None = None) -> None:
     listen_host = os.environ.get("HOST", host)
     # Hydrate real core market series (SP500, QQQ, TLT, GLD, VIX, VIX3M) from Alpaca/Yahoo before serving
     hyd = api_service.REGISTRY.hydrate_live_core_datasets(force_refresh=False)
-    print(f"[REGIME v9.0] Hydrated {hyd.get('count', 0)} live core market series: {hyd.get('hydrated', [])}")
+    print(f"[REGIME v12.0] Hydrated {hyd.get('count', 0)} live core market series: {hyd.get('hydrated', [])}")
+    eod_hour = int(os.environ.get("REGIME_EOD_UTC_HOUR", "21"))
+    scheduler = DailyBriefingScheduler(api_service.run_scheduled_eod_briefings, utc_hour=eod_hour)
+    scheduler.start()
     httpd = ThreadingHTTPServer((listen_host, listen_port), QuantDashboardHandler)
-    print(f"REGIME Quant Terminal v9.0 running at http://{listen_host}:{listen_port}")
+    print(f"REGIME Quant Terminal v12.0 running at http://{listen_host}:{listen_port} (EOD scheduler @{eod_hour:02d}:00 UTC)")
     print(f"Guided Investor View: http://{listen_host}:{listen_port}/simple")
     print(f"OpenAPI Docs: http://{listen_host}:{listen_port}/api/docs")
     print(f"Serving frontend from: {FRONTEND_DIR}")

@@ -115,6 +115,7 @@ import {
     renderPortfolioEquityChart,
 } from "./portfolioView.js";
 import { renderStateGraph } from "./stateGraph.js";
+import { checkAndRenderSharedSnapshot, openBriefingsModal } from "./briefingsModal.js";
 import { isLightweightAvailable, renderLightweightHero } from "./heroChart.js";
 import { RegimeFluidShader } from "./regimeShader.js";
 import {
@@ -2127,6 +2128,24 @@ function wireEvents() {
     });
     applyDeckMode(false);
 
+    document.getElementById("open-briefings-btn")?.addEventListener("click", () => {
+        openBriefingsModal({
+            dataset: state.dataset,
+            portfolioId: state.activePortfolioId || "",
+            surface: "pro",
+            initialTab: "briefings",
+        });
+    });
+    const openProShare = () =>
+        openBriefingsModal({
+            dataset: state.dataset,
+            portfolioId: state.activePortfolioId || "",
+            surface: "pro",
+            initialTab: "shares",
+        });
+    document.getElementById("open-share-btn")?.addEventListener("click", openProShare);
+    document.getElementById("pv-share-btn")?.addEventListener("click", openProShare);
+
     document.getElementById("refresh-live-data-btn")?.addEventListener("click", async () => {
         showToast("Refreshing live Alpaca / Yahoo core series...", "info", 2200);
         try {
@@ -2728,5 +2747,6 @@ document.addEventListener("DOMContentLoaded", () => {
     applyTheme(savedTheme, false);
     hydrateFromUrl();
     wireEvents();
+    checkAndRenderSharedSnapshot();
     refreshDashboard(true);
 });
