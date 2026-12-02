@@ -251,7 +251,7 @@ def fit_gaussian_hmm(
     returns: np.ndarray,
     rolling_vol: np.ndarray,
     n_states: int = 3,
-    n_starts: int = 3,
+    n_starts: int = 2,
     max_iter: int = 55,
 ) -> GaussianHMMResult:
     """Fit a canonicalized 2D Gaussian HMM on [daily_return, log(rolling_vol)]."""
