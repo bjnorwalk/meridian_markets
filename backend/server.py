@@ -219,7 +219,7 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/api/health", "/health"):
-            self._send_json(200, {"status": "ok", "version": "11.0"})
+            self._send_json(200, {"status": "ok", "version": "11.1"})
         elif path == "/api/data/status":
             self._send_json(*api_service.handle_data_status())
         elif path == "/api/auth/me":

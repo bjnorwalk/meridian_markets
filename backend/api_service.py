@@ -1296,10 +1296,12 @@ def handle_portfolio_overview(params: Dict[str, Any], workspace_id: str = "defau
 def handle_portfolio_create(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
     try:
         avail = _all_available_datasets()
+        raw_tpl = body.get("template_id")
+        tpl_id = None if raw_tpl in ("", "empty", "cash_only", "none") else str(raw_tpl or "core_all_weather")
         created = REGISTRY.portfolios.create_portfolio(
             name=str(body.get("name") or "New Regime Portfolio"),
             initial_capital=float(body.get("initial_capital", 100000.0)),
-            template_id=str(body.get("template_id") or "core_all_weather"),
+            template_id=tpl_id,
             available_datasets=avail,
             target_engine=str(body.get("target_engine") or "regime_risk_parity"),
             workspace_id=workspace_id,
@@ -1341,6 +1343,41 @@ def handle_portfolio_template(body: Dict[str, Any], workspace_id: str = "default
         return 400, {"error": str(exc)}
 
 
+def _resolve_or_fetch_dataset_id(
+    raw_identifier: str,
+    avail: Dict[str, Tuple[pd.DataFrame, str]],
+    allow_fetch: bool = True,
+) -> Tuple[str, Dict[str, Tuple[pd.DataFrame, str]]]:
+    """Resolve an existing dataset_id OR ticker symbol, auto-fetching live data if needed."""
+    ident = str(raw_identifier or "").strip()
+    if not ident:
+        raise ValueError("Please enter a ticker symbol or choose an asset.")
+    if ident in avail:
+        return ident, avail
+
+    low = ident.lower()
+    slug = low.replace("^", "").replace("-", "_").replace(".", "_")
+    if slug in avail:
+        return slug, avail
+
+    upper = ident.upper()
+    if upper in COMPANION_FALLBACK_MAP and COMPANION_FALLBACK_MAP[upper] in avail:
+        return COMPANION_FALLBACK_MAP[upper], avail
+
+    if allow_fetch:
+        try:
+            entry = REGISTRY.fetch_external_series(upper, source="auto", force_refresh=False)
+            refreshed = _all_available_datasets()
+            if entry["id"] in refreshed:
+                return entry["id"], refreshed
+        except DataFeedError as exc:
+            raise ValueError(f"Could not find live data for '{upper}': {exc}") from exc
+        except Exception as exc:
+            raise ValueError(f"Could not resolve symbol '{upper}': {exc}") from exc
+
+    raise ValueError(f"Asset '{ident}' not found in local datasets.")
+
+
 def handle_portfolio_upsert_position(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
     try:
         avail = _all_available_datasets()
@@ -1353,10 +1390,10 @@ def handle_portfolio_upsert_position(body: Dict[str, Any], workspace_id: str = "
                 target_engine=str(body.get("target_engine") or "") or None,
                 workspace_id=workspace_id,
             )
-        if body.get("dataset_id"):
-            ds_id = str(body["dataset_id"]).strip()
-            if ds_id not in avail:
-                raise ValueError(f"Dataset '{ds_id}' not found.")
+        raw_asset = str(body.get("dataset_id") or body.get("symbol") or "").strip()
+        if raw_asset:
+            allow_fetch = bool(body.get("allow_fetch", True))
+            ds_id, avail = _resolve_or_fetch_dataset_id(raw_asset, avail, allow_fetch=allow_fetch)
             df, ds_name = avail[ds_id]
             latest_px = float(df["value"].iloc[-1])
             latest_date = df["observation_date"].iloc[-1].strftime("%Y-%m-%d")

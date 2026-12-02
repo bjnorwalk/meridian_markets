@@ -11,6 +11,8 @@
 
 import {
     addWatchlistSymbol,
+    createUserPortfolio,
+    deleteUserPortfolio,
     executePortfolioRebalance,
     fetchAuthMe,
     fetchLiveTicker,
@@ -28,9 +30,11 @@ import {
     loginUser,
     logoutUser,
     registerUser,
+    removePortfolioPosition,
     removeWatchlistSymbol,
     searchTickers,
     showToast,
+    upsertPortfolioPosition,
 } from "./api.js";
 import { isLightweightAvailable, renderLightweightHero } from "./heroChart.js";
 import { RegimeFluidShader } from "./regimeShader.js";
@@ -49,6 +53,7 @@ const sState = {
     dataset: "sp500",
     era: "3y",
     activeTab: "pulse",
+    activePortfolioId: null,
     user: null,
     pulse: null,
     portfolio: null,
@@ -376,23 +381,87 @@ function renderSimplePortfolio(pfData, crashData) {
     document.getElementById("sp-unrl-pct").textContent = fmtPct(s.unrealized_pnl_pct, 2, true);
     document.getElementById("sp-var").textContent = fmtCurrency(s.var_21d_95_dollars);
 
+    // Sync Portfolio selector & cash input
+    const pfSel = document.getElementById("sp-portfolio-select");
+    const pfList = pfData.portfolios || [];
+    const activePf = pfData.portfolio || {};
+    if (activePf.id) sState.activePortfolioId = activePf.id;
+    if (pfSel && pfList.length) {
+        pfSel.innerHTML = pfList
+            .map((p) => `<option value="${p.id}" ${Number(p.id) === Number(sState.activePortfolioId) ? "selected" : ""}>${p.name}</option>`)
+            .join("");
+    }
+    const delPfBtn = document.getElementById("sp-del-pf-btn");
+    if (delPfBtn) delPfBtn.disabled = pfList.length <= 1;
+    const spCashIn = document.getElementById("sp-cash-input");
+    if (spCashIn) spCashIn.value = Math.round(Number(s.cash || 0));
+
     // Sync DCA initial capital once
     const dcaInit = document.getElementById("dca-initial");
     if (dcaInit && !sState.dca) dcaInit.value = Math.round(s.total_nav || 100000);
 
     const tbody = document.querySelector("#sp-holdings-table tbody");
-    tbody.innerHTML = holdings
-        .map((row) => {
-            const cls = (row.unrealized_pnl ?? 0) >= 0 ? "pos" : "neg";
-            return `<tr>
-                <td><span class="regime-chip"><span class="regime-dot" style="background:${row.color}"></span><strong>${row.name}</strong></span></td>
-                <td class="num">${fmtCurrency(row.market_value)}</td>
-                <td class="num">${fmtPct(row.weight, 1)}</td>
-                <td class="num"><span class="pv-risk-pill">${fmtPct(row.risk_contribution, 1)}</span></td>
-                <td class="num ${cls}">${fmtPct(row.unrealized_pct, 1, true)}</td>
-            </tr>`;
-        })
-        .join("");
+    if (!holdings.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="muted-sm" style="text-align:center;padding:18px">No holdings yet — type any stock, ETF, or crypto ticker above to add one!</td></tr>`;
+    } else {
+        tbody.innerHTML = holdings
+            .map((row) => {
+                const cls = (row.unrealized_pnl ?? 0) >= 0 ? "pos" : "neg";
+                return `<tr>
+                    <td><span class="regime-chip"><span class="regime-dot" style="background:${row.color}"></span><strong>${row.name}</strong></span></td>
+                    <td class="num mono">${fmtNum(row.shares, 3)}</td>
+                    <td class="num mono">${fmtCurrency(row.market_value)}</td>
+                    <td class="num mono">${fmtPct(row.weight, 1)}</td>
+                    <td class="num"><span class="pv-risk-pill">${fmtPct(row.risk_contribution, 1)}</span></td>
+                    <td class="num mono ${cls}">${fmtPct(row.unrealized_pct, 1, true)}</td>
+                    <td class="num">
+                        <div class="inline-form-tight" style="justify-content:flex-end;gap:4px">
+                            <button type="button" class="btn btn-ghost btn-xs" data-sp-edit="${row.dataset_id}" title="Edit shares or cost">Edit</button>
+                            <button type="button" class="btn btn-ghost btn-xs neg" data-sp-del="${row.dataset_id}" title="Remove holding from portfolio">&times;</button>
+                        </div>
+                    </td>
+                </tr>`;
+            })
+            .join("");
+
+        tbody.querySelectorAll("[data-sp-edit]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const dsId = btn.getAttribute("data-sp-edit");
+                const h = holdings.find((x) => x.dataset_id === dsId);
+                if (!h) return;
+                const symIn = document.getElementById("sp-pos-symbol");
+                const shIn = document.getElementById("sp-pos-shares");
+                const costIn = document.getElementById("sp-pos-cost");
+                if (symIn) symIn.value = h.dataset_id;
+                if (shIn) {
+                    shIn.value = h.shares;
+                    shIn.focus();
+                }
+                if (costIn) costIn.value = h.avg_cost;
+                showToast(`Editing ${h.name} — adjust shares or cost and click + Add Holding.`, "info");
+            });
+        });
+
+        tbody.querySelectorAll("[data-sp-del]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+                const dsId = btn.getAttribute("data-sp-del");
+                try {
+                    playSwitchClick();
+                    await removePortfolioPosition({
+                        dataset: sState.dataset,
+                        regime_mode: "returns_3",
+                        portfolio_id: sState.activePortfolioId || "",
+                        dataset_id: dsId,
+                        credit_cash: false,
+                    });
+                    showToast(`Removed ${dsId.toUpperCase()} from portfolio.`, "success");
+                    await refreshPortfolioAndCrash();
+                } catch (err) {
+                    showToast(`Remove failed: ${err.message}`, "error");
+                }
+            });
+        });
+    }
 
     // Crash Test Cards
     const crashBox = document.getElementById("sp-crash-grid");
@@ -487,10 +556,15 @@ async function refreshPulse() {
 
 async function refreshPortfolioAndCrash() {
     try {
+        const pfParams = {
+            dataset: sState.dataset,
+            regime_mode: "returns_3",
+            portfolio_id: sState.activePortfolioId || "",
+        };
         const [pf, cr, acct] = await Promise.all([
-            fetchPortfolioOverview({ dataset: sState.dataset, regime_mode: "returns_3" }),
-            fetchPortfolioCrashTest({ dataset: sState.dataset, regime_mode: "returns_3" }),
-            fetchPortfolioAccounting({ dataset: sState.dataset, regime_mode: "returns_3" }).catch(() => null),
+            fetchPortfolioOverview(pfParams),
+            fetchPortfolioCrashTest(pfParams),
+            fetchPortfolioAccounting(pfParams).catch(() => null),
         ]);
         renderSimplePortfolio(pf, cr);
         if (acct) renderSimpleAccounting(acct);
@@ -755,10 +829,161 @@ function wireSimpleEvents() {
         if (!sWrap.contains(e.target)) sDrop.classList.add("hidden");
     });
 
+    // Portfolio Switcher, Blank Portfolio Creator, Cash Editor & Direct Add Holding with Live Autocomplete
+    document.getElementById("sp-portfolio-select")?.addEventListener("change", (e) => {
+        sState.activePortfolioId = parseInt(e.target.value, 10) || null;
+        refreshPortfolioAndCrash();
+    });
+
+    document.getElementById("sp-new-pf-btn")?.addEventListener("click", async () => {
+        const count = (sState.portfolio?.portfolios?.length || 1) + 1;
+        const name = `My Portfolio #${count}`;
+        try {
+            playSwitchClick();
+            const res = await createUserPortfolio({
+                name,
+                initial_capital: 25000,
+                template_id: "empty",
+            });
+            sState.activePortfolioId = res.portfolio?.id || null;
+            showToast(`Created "${name}" ($25,000 cash) — type any ticker below to add holdings!`, "success");
+            await refreshPortfolioAndCrash();
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
+    document.getElementById("sp-del-pf-btn")?.addEventListener("click", async () => {
+        if (!sState.activePortfolioId) return;
+        try {
+            playSwitchClick();
+            await deleteUserPortfolio(sState.activePortfolioId);
+            sState.activePortfolioId = null;
+            showToast("Deleted portfolio.", "info");
+            await refreshPortfolioAndCrash();
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
+    document.getElementById("sp-cash-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const cashVal = parseFloat(document.getElementById("sp-cash-input")?.value);
+        if (Number.isNaN(cashVal) || cashVal < 0) return;
+        try {
+            await upsertPortfolioPosition({
+                dataset: sState.dataset,
+                regime_mode: "returns_3",
+                portfolio_id: sState.activePortfolioId || "",
+                cash: cashVal,
+            });
+            showToast(`Updated cash balance to ${fmtCurrency(cashVal)}.`, "success");
+            await refreshPortfolioAndCrash();
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
+    const spSymWrap = document.getElementById("sp-symbol-wrap");
+    const spSymIn = document.getElementById("sp-pos-symbol");
+    const spSymDrop = document.getElementById("sp-symbol-dropdown");
+    const spSymRes = document.getElementById("sp-symbol-results");
+    let spSymTimer = null;
+    const doSpTickerSearch = async (q = "") => {
+        if (!spSymDrop || !spSymRes) return;
+        try {
+            const res = await searchTickers(q, 8);
+            const list = res.results || [];
+            spSymRes.innerHTML = list
+                .map(
+                    (it) => `<button type="button" class="ticker-result-item" data-sp-pick="${it.symbol}">
+                        <div class="ticker-res-left">
+                            <div class="ticker-res-top"><span class="ticker-res-sym">${it.symbol}</span><span class="ticker-res-type">${it.type}</span></div>
+                            <div class="ticker-res-name">${it.name}</div>
+                        </div>
+                        <span class="ticker-res-action">Pick</span>
+                    </button>`
+                )
+                .join("");
+            spSymRes.querySelectorAll("[data-sp-pick]").forEach((el) => {
+                el.addEventListener("mousedown", (e) => {
+                    e.preventDefault();
+                    if (spSymIn) spSymIn.value = el.getAttribute("data-sp-pick");
+                    spSymDrop.classList.add("hidden");
+                    document.getElementById("sp-pos-shares")?.focus();
+                });
+            });
+            spSymDrop.classList.remove("hidden");
+        } catch {
+            // ignore
+        }
+    };
+    spSymIn?.addEventListener("focus", () => doSpTickerSearch(spSymIn.value.trim()));
+    spSymIn?.addEventListener("input", () => {
+        window.clearTimeout(spSymTimer);
+        spSymTimer = window.setTimeout(() => doSpTickerSearch(spSymIn.value.trim()), 150);
+    });
+    document.querySelectorAll("[data-sp-quick]").forEach((chip) => {
+        chip.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            if (spSymIn) spSymIn.value = chip.getAttribute("data-sp-quick");
+            spSymDrop?.classList.add("hidden");
+            document.getElementById("sp-pos-shares")?.focus();
+        });
+    });
+    document.addEventListener("click", (e) => {
+        if (spSymWrap && !spSymWrap.contains(e.target)) spSymDrop?.classList.add("hidden");
+    });
+
+    document.getElementById("sp-add-holding-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const rawSym = (spSymIn?.value || "").trim();
+        const shares = parseFloat(document.getElementById("sp-pos-shares")?.value);
+        const costRaw = document.getElementById("sp-pos-cost")?.value;
+        const avgCost = costRaw ? parseFloat(costRaw) : null;
+        if (!rawSym || Number.isNaN(shares) || shares <= 0) {
+            showToast("Enter a ticker symbol and positive share count.", "error");
+            return;
+        }
+        const addBtn = document.getElementById("sp-add-pos-btn");
+        if (addBtn) {
+            addBtn.disabled = true;
+            addBtn.textContent = "Adding...";
+        }
+        try {
+            playSwitchClick();
+            await upsertPortfolioPosition({
+                dataset: sState.dataset,
+                regime_mode: "returns_3",
+                portfolio_id: sState.activePortfolioId || "",
+                symbol: rawSym,
+                shares,
+                avg_cost: avgCost,
+            });
+            if (spSymIn) spSymIn.value = "";
+            document.getElementById("sp-pos-shares").value = "";
+            document.getElementById("sp-pos-cost").value = "";
+            spSymDrop?.classList.add("hidden");
+            showToast(`Added ${rawSym.toUpperCase()} (${shares} sh) to portfolio!`, "success");
+            await refreshPortfolioAndCrash();
+        } catch (err) {
+            showToast(err.message, "error");
+        } finally {
+            if (addBtn) {
+                addBtn.disabled = false;
+                addBtn.textContent = "+ Add Holding";
+            }
+        }
+    });
+
     // Portfolio Rebalance & CSV Import
     document.getElementById("sp-rebalance-btn").addEventListener("click", async () => {
         try {
-            const res = await executePortfolioRebalance({ dataset: sState.dataset, regime_mode: "returns_3" });
+            const res = await executePortfolioRebalance({
+                dataset: sState.dataset,
+                regime_mode: "returns_3",
+                portfolio_id: sState.activePortfolioId || "",
+            });
             showToast(res.executed ? `Rebalanced ${res.orders_filled} holdings cleanly!` : res.reason, "success");
             await refreshPortfolioAndCrash();
         } catch (err) {
@@ -774,7 +999,11 @@ function wireSimpleEvents() {
         const txt = document.getElementById("broker-csv-textarea").value.trim();
         if (!txt) return;
         try {
-            const res = await importPortfolioCsv({ csv_text: txt, dataset: sState.dataset });
+            const res = await importPortfolioCsv({
+                csv_text: txt,
+                dataset: sState.dataset,
+                portfolio_id: sState.activePortfolioId || "",
+            });
             csvModal.classList.add("hidden");
             document.getElementById("broker-csv-textarea").value = "";
             showToast(`Imported ${res.imported_count} holdings (${res.imported_symbols.join(", ")}).`, "success");
@@ -867,6 +1096,7 @@ function wireSimpleEvents() {
                 showToast("Signed in to your private workspace.", "success");
             }
             authModal.classList.add("hidden");
+            sState.activePortfolioId = null;
             await refreshAuthUi();
             await Promise.all([refreshWatchlist(), refreshPortfolioAndCrash()]);
         } catch (err) {
@@ -877,6 +1107,7 @@ function wireSimpleEvents() {
     document.getElementById("auth-logout-btn").addEventListener("click", async () => {
         await logoutUser();
         authModal.classList.add("hidden");
+        sState.activePortfolioId = null;
         showToast("Signed out — returned to public guest workspace.", "info");
         await refreshAuthUi();
         await Promise.all([refreshWatchlist(), refreshPortfolioAndCrash()]);
