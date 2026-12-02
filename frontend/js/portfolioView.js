@@ -11,6 +11,7 @@
  */
 
 import { fmtCurrency, fmtNum, fmtPct, hexToRgba } from "./api.js";
+import { setOdometerText } from "./tactileDeck.js";
 
 const pvCharts = {};
 const MONO_FONT = '"JetBrains Mono", ui-monospace, Consolas, monospace';
@@ -85,14 +86,14 @@ export function renderPortfolioKpis(data) {
     const navEl = document.getElementById("pv-kpi-nav");
     const cashSubEl = document.getElementById("pv-kpi-cash-sub");
     const asOfEl = document.getElementById("pv-kpi-asof");
-    if (navEl) navEl.textContent = fmtExactCurrency(s.total_nav);
+    if (navEl) setOdometerText(navEl, fmtExactCurrency(s.total_nav));
     if (cashSubEl) cashSubEl.textContent = `Cash ${fmtCurrency(s.cash)} (${fmtPct(s.cash_weight, 1)})`;
     if (asOfEl) asOfEl.textContent = pf.as_of_date || "--";
 
     const dayEl = document.getElementById("pv-kpi-day-pnl");
     const daySubEl = document.getElementById("pv-kpi-day-sub");
     if (dayEl) {
-        dayEl.textContent = fmtSignedCurrency(s.day_pnl);
+        setOdometerText(dayEl, fmtSignedCurrency(s.day_pnl));
         dayEl.className = `kpi-value mono ${(s.day_pnl ?? 0) >= 0 ? "pos" : "neg"}`;
     }
     if (daySubEl) {

@@ -31,6 +31,18 @@ import {
     searchTickers,
     showToast,
 } from "./api.js";
+import { isLightweightAvailable, renderLightweightHero } from "./heroChart.js";
+import { RegimeFluidShader } from "./regimeShader.js";
+import {
+    inlineSparklineSvg,
+    isSfxEnabled,
+    playDetentClick,
+    playSwitchClick,
+    setOdometerText,
+    setSfxEnabled,
+} from "./tactileDeck.js";
+
+let simpleShader = null;
 
 const sState = {
     dataset: "sp500",
@@ -181,12 +193,18 @@ function renderPulse(data) {
     titleEl.style.color = w.color || "var(--text-primary)";
     const auraTone = w.tone === "positive" ? "bull" : w.tone === "caution" ? "bear" : "neutral";
     document.body.setAttribute("data-regime-tone", auraTone);
+    if (simpleShader) {
+        simpleShader.setState({ vol: ctx.vol_20d ?? 0.16, tone: auraTone });
+    }
     document.getElementById("w-headline").textContent = w.headline || "";
     document.getElementById("w-guidance").textContent = w.guidance || "";
 
-    document.getElementById("w-price").textContent = fmtNum(meta.latest_close, 2);
+    const priceEl = document.getElementById("w-price");
     const deltaEl = document.getElementById("w-day-delta");
-    deltaEl.textContent = `${fmtPct(meta.latest_return, 2, true)} (${meta.latest_date || ""})`;
+    const latestPriceStr = fmtNum(meta.latest_close, 2);
+    const latestDeltaStr = `${fmtPct(meta.latest_return, 2, true)} (${meta.latest_date || ""})`;
+    setOdometerText(priceEl, latestPriceStr);
+    deltaEl.textContent = latestDeltaStr;
     deltaEl.className = `mini-sub mono ${(meta.latest_return ?? 0) >= 0 ? "pos" : "neg"}`;
 
     const riskEl = document.getElementById("w-risk-tier");
@@ -222,44 +240,74 @@ function renderPulse(data) {
               .join("")
         : `<div class="muted-sm">No recent headlines returned for this symbol.</div>`;
 
-    // Price Chart
+    // Price Chart: TradingView Lightweight Charts v4 Floating Hero (with Chart.js offline fallback)
     const hist = data.history || {};
-    resetChart("price", "simple-price-chart", {
-        type: "line",
-        data: {
-            labels: hist.dates || [],
-            datasets: [
-                {
-                    label: data.dataset?.name || "Price",
-                    data: hist.prices || [],
-                    borderColor: w.color || t.bull,
-                    backgroundColor: hexToRgba(w.color || t.bull, 0.12),
-                    borderWidth: 2,
-                    pointRadius: 0,
-                    fill: true,
-                    tension: 0.1,
+    const lwWrap = document.getElementById("simple-lw-container");
+    const fbWrap = document.getElementById("simple-fallback-chart-wrap");
+    if (lwWrap && isLightweightAvailable() && (hist.dates?.length || 0) > 1) {
+        lwWrap.classList.remove("hidden");
+        fbWrap?.classList.add("hidden");
+        renderLightweightHero("simple-lw-container", {
+            dates: hist.dates,
+            prices: hist.prices,
+            accentColor: w.color || t.bull,
+            onCrosshair: (pt) => {
+                if (!priceEl || !deltaEl) return;
+                if (pt) {
+                    priceEl.textContent = fmtNum(pt.price, 2);
+                    deltaEl.textContent = `Historical · ${pt.date}`;
+                } else {
+                    priceEl.textContent = latestPriceStr;
+                    deltaEl.textContent = latestDeltaStr;
+                }
+            },
+        });
+    } else {
+        lwWrap?.classList.add("hidden");
+        fbWrap?.classList.remove("hidden");
+        resetChart("price", "simple-price-chart", {
+            type: "line",
+            data: {
+                labels: hist.dates || [],
+                datasets: [
+                    {
+                        label: data.dataset?.name || "Price",
+                        data: hist.prices || [],
+                        borderColor: w.color || t.bull,
+                        backgroundColor: hexToRgba(w.color || t.bull, 0.12),
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        fill: true,
+                        tension: 0.1,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        backgroundColor: t.tipBg,
+                        titleColor: t.tipTitle,
+                        bodyColor: t.tipBody,
+                        callbacks: { label: (c) => `Price: ${fmtNum(c.parsed.y, 2)}` },
+                    },
                 },
-            ],
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            interaction: { mode: "index", intersect: false },
-            plugins: {
-                legend: { display: false },
-                tooltip: {
-                    backgroundColor: t.tipBg,
-                    titleColor: t.tipTitle,
-                    bodyColor: t.tipBody,
-                    callbacks: { label: (c) => `Price: ${fmtNum(c.parsed.y, 2)}` },
+                scales: {
+                    x: { grid: { color: t.grid }, ticks: { color: t.tick, maxTicksLimit: 8, font: { family: MONO_FONT, size: 10.5 } } },
+                    y: { grid: { color: t.grid }, ticks: { color: t.tick, callback: (v) => fmtNum(v, 0), font: { family: MONO_FONT, size: 10.5 } } },
                 },
             },
-            scales: {
-                x: { grid: { color: t.grid }, ticks: { color: t.tick, maxTicksLimit: 8, font: { family: MONO_FONT, size: 10.5 } } },
-                y: { grid: { color: t.grid }, ticks: { color: t.tick, callback: (v) => fmtNum(v, 0), font: { family: MONO_FONT, size: 10.5 } } },
-            },
-        },
-    });
+        });
+    }
+}
+
+function sampleSeries(arr = [], target = 28) {
+    if (!Array.isArray(arr) || arr.length <= target) return arr || [];
+    const step = (arr.length - 1) / (target - 1);
+    return Array.from({ length: target }, (_, i) => arr[Math.round(i * step)]);
 }
 
 function renderSimplePortfolio(pfData, crashData) {
@@ -286,8 +334,36 @@ function renderSimplePortfolio(pfData, crashData) {
         })
         .join("");
 
-    document.getElementById("sp-nav").textContent = fmtCurrency(s.total_nav);
+    setOdometerText(document.getElementById("sp-nav"), fmtCurrency(s.total_nav));
     document.getElementById("sp-cash").textContent = `Cash ${fmtCurrency(s.cash)} (${fmtPct(s.cash_weight, 1)})`;
+
+    // Edward Tufte Inline Sentence Sparklines Narrative Banner
+    const tufteEl = document.getElementById("sp-tufte-story");
+    if (tufteEl) {
+        const t = themeColors();
+        const ser = pfData.series || {};
+        const pfPts = sampleSeries(ser.portfolio_equity || [], 28);
+        const bmPts = sampleSeries(ser.benchmark_equity || [], 28);
+        const pfColor = (s.unrealized_pnl ?? 0) >= 0 ? t.bull : t.bear;
+        const pfSpark = inlineSparklineSvg(pfPts, pfColor);
+        const bmSpark = inlineSparklineSvg(bmPts, t.sky);
+        const topRisk = [...holdings].sort((a, b) => (b.risk_contribution || 0) - (a.risk_contribution || 0))[0];
+        const worstSc = (crashData?.scenarios || []).reduce(
+            (acc, sc) => (!acc || (sc.portfolio_pct ?? 0) < (acc.portfolio_pct ?? 0) ? sc : acc),
+            null
+        );
+        const riskClause = topRisk
+            ? `Your primary risk driver is <strong>${topRisk.name}</strong> (<span class="tufte-figure">${fmtPct(topRisk.risk_contribution, 0)}</span> of portfolio risk)`
+            : `Your portfolio is currently mostly in cash`;
+        const crashClause = worstSc
+            ? `, and in a <strong>${worstSc.name}</strong> replay you'd fare <span class="tufte-figure ${(worstSc.cushion_vs_sp500 ?? 0) >= 0 ? "pos" : "neg"}">${(worstSc.cushion_vs_sp500 ?? 0) >= 0 ? "+" : ""}${fmtPct(worstSc.cushion_vs_sp500, 1)}</span> vs. an all-stock S&amp;P 500.`
+            : `.`;
+        tufteEl.innerHTML =
+            `Your portfolio ${pfSpark} stands at <span class="tufte-figure">${fmtCurrency(s.total_nav)}</span> ` +
+            `(<span class="tufte-figure ${(s.unrealized_pnl ?? 0) >= 0 ? "pos" : "neg"}">${fmtPct(s.unrealized_pnl_pct, 1, true)}</span> total gain, ` +
+            `Health Grade <span class="tufte-figure">${h.grade || "--"}</span>) tracking alongside S&amp;P 500 ${bmSpark}. ` +
+            `${riskClause}${crashClause}`;
+    }
     const dayEl = document.getElementById("sp-day");
     dayEl.textContent = `${(s.day_pnl ?? 0) >= 0 ? "+" : "-"}${fmtCurrency(Math.abs(s.day_pnl || 0))}`;
     dayEl.className = `mini-val mono ${(s.day_pnl ?? 0) >= 0 ? "pos" : "neg"}`;
@@ -344,7 +420,7 @@ function renderDca(res) {
     const ser = res.series || {};
 
     document.getElementById("dca-contributed").textContent = fmtCurrency(s.total_contributed);
-    document.getElementById("dca-median").textContent = fmtCurrency(s.median_terminal);
+    setOdometerText(document.getElementById("dca-median"), fmtCurrency(s.median_terminal));
     document.getElementById("dca-p10").textContent = fmtCurrency(s.p10_terminal);
     document.getElementById("dca-p90").textContent = fmtCurrency(s.p90_terminal);
     document.getElementById("dca-goal-badge").textContent = `Goal Odds ${fmtPct(s.prob_hit_goal, 0)}`;
@@ -471,6 +547,7 @@ async function refreshAuthUi() {
 }
 
 function switchSimpleTab(name) {
+    playSwitchClick();
     sState.activeTab = name;
     document.querySelectorAll(".tab-btn").forEach((b) => {
         const act = b.getAttribute("data-stab") === name;
@@ -478,24 +555,30 @@ function switchSimpleTab(name) {
         b.setAttribute("aria-selected", act ? "true" : "false");
     });
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `spanel-${name}`));
+    if (name === "pulse" && sState.pulse) {
+        window.requestAnimationFrame(() => renderPulse(sState.pulse));
+    }
     if (name === "portfolio" && !sState.portfolio) refreshPortfolioAndCrash();
     if (name === "planner" && !sState.dca) runDca();
 }
 
 function wireSimpleEvents() {
+    simpleShader = new RegimeFluidShader("simple-regime-shader");
+
     document.querySelectorAll(".tab-btn").forEach((b) =>
         b.addEventListener("click", () => switchSimpleTab(b.getAttribute("data-stab")))
     );
 
     document.querySelectorAll("#simple-era-pills .era-pill").forEach((pill) => {
         pill.addEventListener("click", () => {
+            playSwitchClick();
             sState.era = pill.getAttribute("data-sera");
             document.querySelectorAll("#simple-era-pills .era-pill").forEach((p) => p.classList.toggle("active", p === pill));
             refreshPulse();
         });
     });
 
-    // Theme toggle (Fey Quiet Luxury Dark <-> Swiss Monograph Light) + Living Aura Toggle
+    // Theme toggle (Fey Quiet Luxury Dark <-> Swiss Monograph Light) + Living WebGL Shader + SFX
     const applyTheme = (name) => {
         const isLight = name === "light";
         document.body.classList.toggle("theme-light", isLight);
@@ -505,18 +588,32 @@ function wireSimpleEvents() {
         if (sState.dca) renderDca(sState.dca);
     };
     applyTheme(localStorage.getItem("regime_theme") || "dark");
-    document.getElementById("simple-theme-btn").addEventListener("click", () =>
-        applyTheme(document.body.classList.contains("theme-light") ? "dark" : "light")
-    );
+    document.getElementById("simple-theme-btn").addEventListener("click", () => {
+        playSwitchClick();
+        applyTheme(document.body.classList.contains("theme-light") ? "dark" : "light");
+    });
+
+    const sSfxBtn = document.getElementById("simple-sfx-btn");
+    const syncSimpleSfx = () => sSfxBtn?.classList.toggle("active", isSfxEnabled());
+    syncSimpleSfx();
+    sSfxBtn?.addEventListener("click", () => {
+        const next = setSfxEnabled(!isSfxEnabled());
+        syncSimpleSfx();
+        showToast(next ? "Tactile hardware clicks enabled." : "Tactile hardware clicks muted.", "info", 1800);
+    });
 
     const sAuraBtn = document.getElementById("simple-aura-btn");
     const applySimpleAura = (enabled) => {
         document.body.classList.toggle("regime-aura", enabled);
         sAuraBtn?.classList.toggle("active", enabled);
+        simpleShader?.setEnabled(enabled);
         localStorage.setItem("regime_aura", enabled ? "on" : "off");
     };
     applySimpleAura(localStorage.getItem("regime_aura") !== "off");
-    sAuraBtn?.addEventListener("click", () => applySimpleAura(!document.body.classList.contains("regime-aura")));
+    sAuraBtn?.addEventListener("click", () => {
+        playSwitchClick();
+        applySimpleAura(!document.body.classList.contains("regime-aura"));
+    });
 
     // Search autocomplete
     const sWrap = document.getElementById("simple-search-wrap");
@@ -614,8 +711,14 @@ function wireSimpleEvents() {
     // DCA sliders & submit
     const dcaM = document.getElementById("dca-monthly");
     const dcaY = document.getElementById("dca-years");
-    dcaM.addEventListener("input", () => (document.getElementById("dca-monthly-readout").textContent = `${fmtCurrency(dcaM.value)} / mo`));
-    dcaY.addEventListener("input", () => (document.getElementById("dca-years-readout").textContent = `${dcaY.value} years`));
+    dcaM.addEventListener("input", () => {
+        playDetentClick(1500);
+        document.getElementById("dca-monthly-readout").textContent = `${fmtCurrency(dcaM.value)} / mo`;
+    });
+    dcaY.addEventListener("input", () => {
+        playDetentClick(1700);
+        document.getElementById("dca-years-readout").textContent = `${dcaY.value} years`;
+    });
     document.getElementById("dca-form").addEventListener("submit", (e) => {
         e.preventDefault();
         runDca();

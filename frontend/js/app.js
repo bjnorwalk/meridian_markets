@@ -111,6 +111,18 @@ import {
     renderPortfolioEquityChart,
 } from "./portfolioView.js";
 import { renderStateGraph } from "./stateGraph.js";
+import { isLightweightAvailable, renderLightweightHero } from "./heroChart.js";
+import { RegimeFluidShader } from "./regimeShader.js";
+import {
+    isSfxEnabled,
+    mountRotaryEncoder,
+    playSwitchClick,
+    setOdometerText,
+    setSfxEnabled,
+} from "./tactileDeck.js";
+
+let proShader = null;
+let thrRotary = null;
 
 const state = {
     dataset: "sp500",
@@ -148,6 +160,7 @@ const state = {
     selectedPortAssets: ["sp500", "qqq_macro", "tlt_macro", "gld_macro"],
     macroDataset: "vix_macro",
     pendingUpload: null,
+    splitView: false,
 };
 
 let sliderTimer = null;
@@ -233,7 +246,7 @@ function applyTheme(themeName, rerender = true) {
     }
 
     if (rerender && state.dashboard) {
-        renderPriceHistoryChart(state.dashboard, state.priceView);
+        renderHeroStage(state.dashboard);
         renderStateGraph(
             document.getElementById("state-graph-container"),
             document.getElementById("graph-inspector"),
@@ -347,7 +360,7 @@ function renderKpis(data) {
     const curStateObj = states.find((s) => s.name === meta.current_state);
 
     document.getElementById("kpi-latest-date").textContent = meta.latest_date || "--";
-    document.getElementById("kpi-latest-close").textContent = fmtNum(meta.latest_close, 2);
+    setOdometerText(document.getElementById("kpi-latest-close"), fmtNum(meta.latest_close, 2));
 
     const deltaEl = document.getElementById("kpi-latest-delta");
     const lr = meta.latest_return ?? 0;
@@ -400,6 +413,78 @@ function renderKpis(data) {
     document.getElementById("kpi-num-obs").textContent = (meta.num_observations || 0).toLocaleString();
     document.getElementById("kpi-20d-vol").textContent = `20D Vol ${fmtPct(stats.current_vol_20d, 1)}`;
     document.getElementById("kpi-best-worst").textContent = `Best ${fmtPct(stats.best_day, 1, true)} · Worst ${fmtPct(stats.worst_day, 1, true)}`;
+
+    if (proShader) {
+        proShader.setState({ vol: stats.current_vol_20d ?? 0.16, tone });
+    }
+}
+
+function renderHeroStage(data) {
+    if (!data) return;
+    const meta = data.metadata || {};
+    const states = data.states || [];
+    const curStateObj = states.find((s) => s.name === meta.current_state);
+    const accentColor = curStateObj?.color || "#2dd4a0";
+
+    const tickerEl = document.getElementById("hero-float-ticker");
+    const dateEl = document.getElementById("hero-float-date");
+    const priceEl = document.getElementById("hero-float-price");
+    const deltaEl = document.getElementById("hero-float-delta");
+    const regimeEl = document.getElementById("hero-float-regime");
+    const subEl = document.getElementById("price-chart-subtitle");
+    const engineBadge = document.getElementById("hero-engine-badge");
+
+    const latestPriceStr = fmtNum(meta.latest_close, 2);
+    const latestDateStr = meta.latest_date || "LIVE";
+    const lr = meta.latest_return ?? 0;
+
+    if (tickerEl) tickerEl.textContent = (meta.dataset_name || state.dataset || "ASSET").toUpperCase();
+    if (dateEl) dateEl.textContent = latestDateStr;
+    setOdometerText(priceEl, latestPriceStr);
+    if (deltaEl) {
+        deltaEl.textContent = `${fmtPct(lr, 2, true)} 1D`;
+        deltaEl.className = `hero-delta-pill ${lr >= 0 ? "pos" : "neg"}`;
+    }
+    if (regimeEl) {
+        regimeEl.textContent = meta.current_state ? `${meta.current_state} · ${meta.current_streak || 1}d` : "REGIME --";
+        regimeEl.style.borderColor = accentColor;
+        regimeEl.style.color = accentColor;
+    }
+
+    const lwWrap = document.getElementById("hero-lw-container");
+    const brushWrap = document.getElementById("price-brush-wrap");
+    const useLw = state.priceView === "price" && isLightweightAvailable() && (data.history?.dates?.length || 0) > 1;
+
+    if (useLw && lwWrap && brushWrap) {
+        lwWrap.classList.remove("hidden");
+        brushWrap.classList.add("hidden");
+        if (subEl) subEl.textContent = "60fps pan & zoom · hover crosshair to scrub · switch to Brush Regimes to drag-zoom window";
+        if (engineBadge) engineBadge.textContent = "LIGHTWEIGHT 60FPS · WEBGL SHADER";
+        renderLightweightHero("hero-lw-container", {
+            dates: data.history.dates,
+            prices: data.history.prices,
+            accentColor,
+            onCrosshair: (pt) => {
+                if (!priceEl || !dateEl) return;
+                if (pt) {
+                    priceEl.textContent = fmtNum(pt.price, 2);
+                    dateEl.textContent = pt.date;
+                } else {
+                    priceEl.textContent = latestPriceStr;
+                    dateEl.textContent = latestDateStr;
+                }
+            },
+        });
+    } else if (lwWrap && brushWrap) {
+        lwWrap.classList.add("hidden");
+        brushWrap.classList.remove("hidden");
+        if (subEl) subEl.textContent = "Drag across chart to brush date range & recompute the entire terminal live";
+        if (engineBadge) engineBadge.textContent = "CHART.JS BRUSH ENGINE · REGIME OVERLAY";
+        const chartView = state.priceView === "brush" ? "price" : state.priceView;
+        renderPriceHistoryChart(data, chartView);
+    } else {
+        renderPriceHistoryChart(data, state.priceView === "brush" ? "price" : state.priceView);
+    }
 }
 
 function renderLegendAndMethodology(data) {
@@ -782,9 +867,14 @@ async function refreshDashboard(triggerSubModels = true) {
         if (resetBrushBtn) resetBrushBtn.classList.toggle("hidden", !state.startDate && !state.endDate);
 
         const isHmmMode = ["hmm_3", "hmm_4", "t_hmm_3", "t_hmm_4"].includes(state.regimeMode);
+        const thrDisabled = state.regimeMode === "volatility_4" || isHmmMode;
         const thrGroup = document.getElementById("threshold-control-group");
         const thrReadout = document.getElementById("threshold-readout");
-        if (thrGroup) thrGroup.classList.toggle("disabled-group", state.regimeMode === "volatility_4" || isHmmMode);
+        if (thrGroup) thrGroup.classList.toggle("disabled-group", thrDisabled);
+        if (thrRotary) {
+            thrRotary.setDisabled(thrDisabled);
+            thrRotary.setValue(state.threshold * 100);
+        }
         if (thrReadout) {
             const isTHmm = state.regimeMode.startsWith("t_hmm_");
             thrReadout.textContent = isTHmm
@@ -809,7 +899,7 @@ async function refreshDashboard(triggerSubModels = true) {
 
         renderKpis(data);
         renderLegendAndMethodology(data);
-        renderPriceHistoryChart(data, state.priceView);
+        renderHeroStage(data);
         renderStateGraph(
             document.getElementById("state-graph-container"),
             document.getElementById("graph-inspector"),
@@ -845,7 +935,7 @@ async function refreshDashboard(triggerSubModels = true) {
 
         if (triggerSubModels) {
             const jobs = [runForecastAndMonteCarlo(false), runShockStress(), runBacktest(), runHsmmAndDrift()];
-            if (state.activeTab === "portfolio") jobs.push(runPortfolioView());
+            if (state.activeTab === "portfolio" || state.splitView) jobs.push(runPortfolioView());
             if (state.activeTab === "crossmarket") jobs.push(runCrossMarket());
             if (state.activeTab === "volhedges") jobs.push(runVolHedgesAndPaper());
             if (state.activeTab === "backtest" && state.btSubmode === "portfolio") jobs.push(runPortfolio());
@@ -1034,7 +1124,34 @@ async function runPortfolioView() {
     }
 }
 
+function setSplitView(enabled) {
+    state.splitView = Boolean(enabled);
+    const ws = document.getElementById("pro-workspace");
+    const pfPanel = document.getElementById("panel-portfolio");
+    const dockBtn = document.getElementById("dock-split-btn");
+    const railBtn = document.getElementById("rail-split-btn");
+
+    if (state.splitView && state.activeTab === "portfolio") {
+        switchTab("overview", false);
+    }
+
+    ws?.classList.toggle("split-active", state.splitView);
+    pfPanel?.classList.toggle("split-pinned", state.splitView);
+    dockBtn?.classList.toggle("active", state.splitView);
+    railBtn?.classList.toggle("is-on", state.splitView);
+
+    if (state.splitView && state.dashboard && !state.lastPortfolioView) {
+        runPortfolioView();
+    }
+    if (state.dashboard && state.activeTab === "overview") {
+        window.requestAnimationFrame(() => renderHeroStage(state.dashboard));
+    }
+}
+
 function switchTab(tabName, shouldSync = true) {
+    if (state.splitView && tabName === "portfolio") {
+        setSplitView(false);
+    }
     state.activeTab = tabName;
     document.querySelectorAll(".tab-btn").forEach((btn) => {
         const active = btn.getAttribute("data-tab") === tabName;
@@ -1044,7 +1161,13 @@ function switchTab(tabName, shouldSync = true) {
     document.querySelectorAll(".tab-panel").forEach((panel) => {
         panel.classList.toggle("active", panel.id === `panel-${tabName}`);
     });
-    if (shouldSync) syncToUrl();
+    if (shouldSync) {
+        playSwitchClick();
+        syncToUrl();
+    }
+    if (tabName === "overview" && state.dashboard) {
+        window.requestAnimationFrame(() => renderHeroStage(state.dashboard));
+    }
     if (tabName === "portfolio" && state.dashboard) {
         runPortfolioView();
     }
@@ -1768,14 +1891,81 @@ function wireEvents() {
         if (toolsWrap && !toolsWrap.contains(e.target)) toolsPop?.classList.add("hidden");
     });
 
+    // Track Alpha v10.0: WebGL Fluid Market-Weather Shader, Rotary Encoder, SFX, Dates Popover & Split-View
+    proShader = new RegimeFluidShader("pro-regime-shader");
+
     const auraBtn = document.getElementById("aura-toggle-btn");
     const applyAura = (enabled) => {
         document.body.classList.toggle("regime-aura", enabled);
         auraBtn?.classList.toggle("active", enabled);
+        proShader?.setEnabled(enabled);
         localStorage.setItem("regime_aura", enabled ? "on" : "off");
     };
     applyAura(localStorage.getItem("regime_aura") !== "off");
-    auraBtn?.addEventListener("click", () => applyAura(!document.body.classList.contains("regime-aura")));
+    auraBtn?.addEventListener("click", () => {
+        playSwitchClick();
+        applyAura(!document.body.classList.contains("regime-aura"));
+    });
+
+    const syncSfxButtons = () => {
+        const on = isSfxEnabled();
+        document.getElementById("sfx-toggle-btn")?.classList.toggle("active", on);
+        document.getElementById("rail-sfx-btn")?.classList.toggle("is-on", on);
+    };
+    const toggleSfx = () => {
+        const next = setSfxEnabled(!isSfxEnabled());
+        syncSfxButtons();
+        showToast(next ? "Tactile encoder click SFX enabled." : "Tactile encoder click SFX muted.", "info", 1800);
+    };
+    syncSfxButtons();
+    document.getElementById("sfx-toggle-btn")?.addEventListener("click", toggleSfx);
+    document.getElementById("rail-sfx-btn")?.addEventListener("click", toggleSfx);
+
+    const toggleSplit = () => {
+        playSwitchClick();
+        setSplitView(!state.splitView);
+    };
+    document.getElementById("dock-split-btn")?.addEventListener("click", toggleSplit);
+    document.getElementById("rail-split-btn")?.addEventListener("click", toggleSplit);
+
+    // Draggable Split-View divider
+    const splitDiv = document.getElementById("split-divider");
+    const splitGrid = document.getElementById("workspace-panels");
+    if (splitDiv && splitGrid) {
+        let draggingSplit = false;
+        splitDiv.addEventListener("pointerdown", (e) => {
+            draggingSplit = true;
+            splitDiv.classList.add("dragging");
+            splitDiv.setPointerCapture?.(e.pointerId);
+            e.preventDefault();
+        });
+        splitDiv.addEventListener("pointermove", (e) => {
+            if (!draggingSplit) return;
+            const rect = splitGrid.getBoundingClientRect();
+            const pct = Math.max(34, Math.min(72, ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100));
+            splitGrid.style.setProperty("--split-left", `${pct.toFixed(1)}%`);
+        });
+        const stopSplit = () => {
+            if (!draggingSplit) return;
+            draggingSplit = false;
+            splitDiv.classList.remove("dragging");
+            if (state.dashboard && state.activeTab === "overview") renderHeroStage(state.dashboard);
+        };
+        splitDiv.addEventListener("pointerup", stopSplit);
+        splitDiv.addEventListener("pointercancel", stopSplit);
+    }
+
+    // Dock Custom Dates Popover
+    const dateWrap = document.getElementById("dock-date-wrap");
+    const datePop = document.getElementById("dock-date-popover");
+    document.getElementById("dock-date-btn")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        playSwitchClick();
+        datePop?.classList.toggle("hidden");
+    });
+    document.addEventListener("click", (e) => {
+        if (dateWrap && !dateWrap.contains(e.target)) datePop?.classList.add("hidden");
+    });
 
     document.getElementById("refresh-live-data-btn")?.addEventListener("click", async () => {
         showToast("Refreshing live Alpaca / Yahoo core series...", "info", 2200);
@@ -1798,21 +1988,38 @@ function wireEvents() {
     });
 
     document.querySelectorAll("#regime-mode-group .seg-btn").forEach((btn) => {
-        btn.addEventListener("click", () => selectRegimeMode(btn.getAttribute("data-mode")));
+        btn.addEventListener("click", () => {
+            playSwitchClick();
+            selectRegimeMode(btn.getAttribute("data-mode"));
+        });
     });
 
     const thrSlider = document.getElementById("threshold-slider");
     const thrReadout = document.getElementById("threshold-readout");
-    thrSlider.addEventListener("input", () => {
-        const pct = parseFloat(thrSlider.value);
-        thrReadout.textContent = `±${pct.toFixed(2)}%`;
+    const onThresholdPct = (pct) => {
+        if (thrSlider) thrSlider.value = pct.toFixed(2);
+        if (thrReadout) thrReadout.textContent = `±${pct.toFixed(2)}%`;
         state.threshold = pct / 100;
         window.clearTimeout(sliderTimer);
         sliderTimer = window.setTimeout(() => refreshDashboard(true), 160);
+    };
+    thrRotary = mountRotaryEncoder("te-threshold-knob", {
+        min: 0.1,
+        max: 2.0,
+        step: 0.05,
+        value: Number((state.threshold * 100).toFixed(2)),
+        label: "Daily Return Threshold Rotary Dial",
+        onChange: onThresholdPct,
+    });
+    thrSlider?.addEventListener("input", () => {
+        const pct = parseFloat(thrSlider.value);
+        thrRotary?.setValue(pct);
+        onThresholdPct(pct);
     });
 
     document.querySelectorAll(".era-pill").forEach((pill) => {
         pill.addEventListener("click", () => {
+            playSwitchClick();
             state.era = pill.getAttribute("data-era");
             document.querySelectorAll(".era-pill").forEach((p) => p.classList.toggle("active", p === pill));
             const { start, end } = computeEraRange(
@@ -1846,9 +2053,10 @@ function wireEvents() {
 
     document.querySelectorAll("#price-view-toggle .seg-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
+            playSwitchClick();
             state.priceView = btn.getAttribute("data-view");
             document.querySelectorAll("#price-view-toggle .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-            if (state.dashboard) renderPriceHistoryChart(state.dashboard, state.priceView);
+            if (state.dashboard) renderHeroStage(state.dashboard);
         });
     });
 
@@ -2218,6 +2426,7 @@ function wireEvents() {
         else if (e.key === "5") switchTab("backtest");
         else if (e.key === "6") switchTab("crossmarket");
         else if (e.key === "7") switchTab("volhedges");
+        else if (e.key.toLowerCase() === "s") toggleSplit();
         else if (e.key.toLowerCase() === "u") openUpload();
     });
 }
