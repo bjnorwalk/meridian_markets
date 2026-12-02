@@ -1,0 +1,1298 @@
+"""
+api_service.py
+--------------
+
+Unified service layer for Phases 1–5 of the REGIME Quantitative Markov Terminal.
+Manages:
+- Built-in S&P 500 + deterministic macro companion series + SQLite-persisted CSVs
+- Cached live data feeds (FRED / Stooq)
+- LRU-cached Markov & Gaussian HMM chains
+- Cross-Market correlation, lead-lag mutual information & macro-conditioned transitions
+- Single-asset & Multi-asset walk-forward backtesting, Overfitting Audit & Shock Stress tests
+- SQLite experiments & idempotent alert rule evaluation
+- Markdown research tear sheets & async background compute job queue
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+import urllib.request
+import uuid
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import pandas as pd
+
+from auth_workspaces import WorkspaceAuthManager
+from copilot import run_grounded_copilot
+from cross_market import compute_cross_market_analysis, compute_macro_conditioned_transitions
+from data_feeds import DataFeedError, MarketDataFeedManager, build_offline_companion_datasets
+from drift_monitor import compute_drift_diagnostics
+from execution_sim import run_microstructure_backtest
+from factors import compute_regime_factor_attribution
+from hsmm import (
+    analyze_hsmm_durations,
+    compute_hierarchical_regimes,
+    run_bocpd,
+    run_copula_msgarch_mc,
+)
+from model import (
+    MarkovChain,
+    build_chain_from_dataframe,
+    create_default_chain,
+    load_price_csv,
+    parse_price_csv_text,
+)
+from options_lab import compute_vol_surface_analytics, run_tail_hedge_backtest
+from paper_trader import PaperTradingEngine
+from plugins import PLUGINS
+from portfolio_backtest import run_portfolio_backtest, run_robustness_audit
+from portfolio_manager import PortfolioManager
+from reports import generate_markdown_tear_sheet
+from storage import TerminalStorage
+from stress_test import run_shock_monte_carlo
+
+
+class DatasetRegistry:
+    """Thread-safe dataset registry backed by SQLite persistence and LRU chain cache."""
+
+    def __init__(self, db_path: Optional[str] = None, cache_dir: Optional[str] = None) -> None:
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        self._lock = threading.RLock()
+        self._datasets: Dict[str, Dict[str, Any]] = {}
+        self._chain_cache: "OrderedDict[Tuple[Any, ...], MarkovChain]" = OrderedDict()
+        self._max_cache = 64
+
+        resolved_db = db_path or os.environ.get(
+            "REGIME_DB_PATH", os.path.join(base_dir, "data", "regime_terminal.db")
+        )
+        resolved_cache = cache_dir or os.path.join(base_dir, "data", "cache")
+        self.storage = TerminalStorage(resolved_db)
+        self.feeds = MarketDataFeedManager(resolved_cache)
+        self.paper = PaperTradingEngine(resolved_db)
+        self.portfolios = PortfolioManager(resolved_db)
+        self.auth = WorkspaceAuthManager(resolved_db)
+
+        self._load_default_and_persisted()
+
+    def _load_default_and_persisted(self) -> None:
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        data_path = os.path.join(base_dir, "data", "SP500.csv")
+        if os.path.exists(data_path):
+            try:
+                df = load_price_csv(data_path)
+                self._datasets["sp500"] = {
+                    "id": "sp500",
+                    "name": "S&P 500 Index",
+                    "source": "SP500.csv",
+                    "builtin": True,
+                    "companion": False,
+                    "df": df,
+                    "rows": len(df),
+                    "min_date": df["observation_date"].iloc[0].strftime("%Y-%m-%d"),
+                    "max_date": df["observation_date"].iloc[-1].strftime("%Y-%m-%d"),
+                    "latest_close": round(float(df["value"].iloc[-1]), 2),
+                }
+                # Load aligned deterministic macro companions for out-of-the-box Cross-Market & Portfolio labs
+                companions = build_offline_companion_datasets(df)
+                for cid, (cdf, cname) in companions.items():
+                    self._datasets[cid] = {
+                        "id": cid,
+                        "name": cname,
+                        "source": "bundled-macro",
+                        "builtin": True,
+                        "companion": True,
+                        "df": cdf,
+                        "rows": len(cdf),
+                        "min_date": cdf["observation_date"].iloc[0].strftime("%Y-%m-%d"),
+                        "max_date": cdf["observation_date"].iloc[-1].strftime("%Y-%m-%d"),
+                        "latest_close": round(float(cdf["value"].iloc[-1]), 2),
+                    }
+            except Exception as exc:
+                print(f"[api_service] Warning: failed to load SP500.csv: {exc}")
+
+        # Restore persisted uploaded / fetched datasets from SQLite
+        for row in self.storage.load_persisted_datasets():
+            try:
+                df = parse_price_csv_text(row["csv_text"], source_label=row["source"])
+                self._datasets[row["id"]] = {
+                    "id": row["id"],
+                    "name": row["name"],
+                    "source": row["source"],
+                    "builtin": False,
+                    "companion": False,
+                    "df": df,
+                    "rows": len(df),
+                    "min_date": df["observation_date"].iloc[0].strftime("%Y-%m-%d"),
+                    "max_date": df["observation_date"].iloc[-1].strftime("%Y-%m-%d"),
+                    "latest_close": round(float(df["value"].iloc[-1]), 2),
+                }
+            except Exception:
+                continue
+
+    def list_datasets(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            return [
+                {
+                    "id": meta["id"],
+                    "name": meta["name"],
+                    "source": meta["source"],
+                    "builtin": meta["builtin"],
+                    "companion": meta.get("companion", False),
+                    "rows": meta["rows"],
+                    "min_date": meta["min_date"],
+                    "max_date": meta["max_date"],
+                    "latest_close": meta["latest_close"],
+                }
+                for meta in self._datasets.values()
+            ]
+
+    def get_dataset_df(self, dataset_id: str) -> Tuple[pd.DataFrame, str]:
+        with self._lock:
+            meta = self._datasets.get(dataset_id)
+            if meta is None:
+                raise ValueError(f"Unknown dataset '{dataset_id}'.")
+            return meta["df"], meta["name"]
+
+    def register_dataframe(
+        self,
+        dataset_id: str,
+        name: str,
+        source: str,
+        df: pd.DataFrame,
+        persist: bool = True,
+    ) -> Dict[str, Any]:
+        norm_df = df.copy()
+        min_date = norm_df["observation_date"].iloc[0].strftime("%Y-%m-%d")
+        max_date = norm_df["observation_date"].iloc[-1].strftime("%Y-%m-%d")
+        latest_close = round(float(norm_df["value"].iloc[-1]), 2)
+        entry = {
+            "id": dataset_id,
+            "name": name.strip()[:48],
+            "source": source,
+            "builtin": False,
+            "companion": False,
+            "df": norm_df,
+            "rows": len(norm_df),
+            "min_date": min_date,
+            "max_date": max_date,
+            "latest_close": latest_close,
+        }
+        with self._lock:
+            self._datasets[dataset_id] = entry
+            for k in [k for k in self._chain_cache if k[0] == dataset_id]:
+                self._chain_cache.pop(k, None)
+
+        if persist:
+            export_df = norm_df.copy()
+            export_df["observation_date"] = export_df["observation_date"].dt.strftime("%Y-%m-%d")
+            csv_text = export_df.to_csv(index=False)
+            self.storage.save_dataset(
+                dataset_id=dataset_id,
+                name=entry["name"],
+                source=source,
+                csv_text=csv_text,
+                rows=entry["rows"],
+                min_date=min_date,
+                max_date=max_date,
+                latest_close=latest_close,
+            )
+        return {k: v for k, v in entry.items() if k != "df"}
+
+    def register_csv(self, filename: str, csv_text: str, display_name: Optional[str] = None) -> Dict[str, Any]:
+        if not csv_text or len(csv_text.strip()) < 20:
+            raise ValueError("CSV payload is empty or too short.")
+        if len(csv_text) > 15_000_000:
+            raise ValueError("CSV exceeds maximum allowed size (15 MB).")
+
+        clean_filename = os.path.basename(filename or "custom.csv")
+        df = parse_price_csv_text(csv_text, source_label=clean_filename)
+        stem = os.path.splitext(clean_filename)[0]
+        slug = re.sub(r"[^a-z0-9]+", "_", stem.lower()).strip("_") or "custom"
+
+        with self._lock:
+            if slug in self._datasets and self._datasets[slug]["builtin"]:
+                slug = f"{slug}_{int(time.time()) % 10000}"
+
+        name = (display_name or stem.upper().replace("_", " ").replace("-", " ")).strip()
+        return self.register_dataframe(slug, name, clean_filename, df, persist=True)
+
+    def fetch_external_series(
+        self, symbol: str, source: str = "auto", force_refresh: bool = False
+    ) -> Dict[str, Any]:
+        df, meta = self.feeds.fetch_series(symbol, source=source, force_refresh=force_refresh)
+        slug = meta["id"]
+        with self._lock:
+            if slug in self._datasets and self._datasets[slug]["builtin"]:
+                slug = f"{slug}_live"
+        entry = self.register_dataframe(slug, meta["name"], f"live:{meta['source']}", df, persist=True)
+        entry["from_cache"] = meta.get("from_cache", False)
+        entry["cache_age_sec"] = meta.get("cache_age_sec", 0.0)
+        return entry
+
+    def get_chain(
+        self,
+        dataset_id: str = "sp500",
+        regime_mode: str = "returns_3",
+        threshold: float = 0.005,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+    ) -> Tuple[MarkovChain, Dict[str, Any]]:
+        with self._lock:
+            if not self._datasets:
+                return create_default_chain(), {"id": "synthetic", "name": "Synthetic Market"}
+
+            meta = self._datasets.get(dataset_id)
+            if meta is None:
+                if dataset_id == "sp500":
+                    meta = next(iter(self._datasets.values()))
+                else:
+                    raise ValueError(f"Unknown dataset '{dataset_id}'.")
+
+            thr_key = round(float(threshold), 5)
+            cache_key = (meta["id"], regime_mode, thr_key, start_date or "", end_date or "")
+            cached = self._chain_cache.get(cache_key)
+            if cached is not None:
+                self._chain_cache.move_to_end(cache_key)
+                return cached, meta
+
+            chain = build_chain_from_dataframe(
+                meta["df"],
+                regime_mode=regime_mode,
+                threshold=thr_key,
+                start_date=start_date or None,
+                end_date=end_date or None,
+            )
+            self._chain_cache[cache_key] = chain
+            if len(self._chain_cache) > self._max_cache:
+                self._chain_cache.popitem(last=False)
+            return chain, meta
+
+
+class BackgroundJobManager:
+    """Thread-pool background job runner for heavy async computations."""
+
+    def __init__(self, max_workers: int = 4) -> None:
+        self._executor = ThreadPoolExecutor(max_workers=max_workers)
+        self._lock = threading.Lock()
+        self._jobs: Dict[str, Dict[str, Any]] = {}
+
+    def submit(self, job_type: str, fn: Callable[[], Tuple[int, Dict[str, Any]]]) -> Dict[str, Any]:
+        job_id = uuid.uuid4().hex[:12]
+        record = {
+            "id": job_id,
+            "type": job_type,
+            "status": "queued",
+            "created_at": time.time(),
+            "finished_at": None,
+            "result": None,
+            "error": None,
+        }
+        with self._lock:
+            self._jobs[job_id] = record
+
+        def _runner() -> None:
+            with self._lock:
+                record["status"] = "running"
+            try:
+                status_code, payload = fn()
+                with self._lock:
+                    record["finished_at"] = time.time()
+                    if status_code >= 400:
+                        record["status"] = "failed"
+                        record["error"] = payload.get("error", "Job failed")
+                    else:
+                        record["status"] = "completed"
+                        record["result"] = payload
+            except Exception as exc:
+                with self._lock:
+                    record["finished_at"] = time.time()
+                    record["status"] = "failed"
+                    record["error"] = str(exc)
+
+        self._executor.submit(_runner)
+        return dict(record)
+
+    def get(self, job_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            return dict(rec) if rec else None
+
+
+REGISTRY = DatasetRegistry()
+JOBS = BackgroundJobManager()
+
+
+def _parse_model_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    dataset_id = str(params.get("dataset") or "sp500").strip()
+    regime_mode = str(params.get("regime_mode") or "returns_3").strip()
+    raw_thr = params.get("threshold", 0.005)
+    try:
+        threshold = float(raw_thr)
+    except Exception:
+        threshold = 0.005
+    start_date = params.get("start_date") or None
+    end_date = params.get("end_date") or None
+    if isinstance(start_date, str):
+        start_date = start_date.strip() or None
+    if isinstance(end_date, str):
+        end_date = end_date.strip() or None
+    return {
+        "dataset_id": dataset_id,
+        "regime_mode": regime_mode,
+        "threshold": threshold,
+        "start_date": start_date,
+        "end_date": end_date,
+    }
+
+
+# ---------------- Core & Phase 1 Handlers ----------------
+
+def handle_datasets() -> Tuple[int, Dict[str, Any]]:
+    return 200, {"datasets": REGISTRY.list_datasets()}
+
+
+def handle_upload(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        filename = str(body.get("filename") or "uploaded.csv")
+        csv_text = str(body.get("csv_text") or "")
+        display_name = body.get("name")
+        entry = REGISTRY.register_csv(filename, csv_text, display_name=display_name)
+        return 200, {"dataset": entry, "datasets": REGISTRY.list_datasets()}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+    except Exception as exc:
+        return 400, {"error": f"Failed to parse CSV: {exc}"}
+
+
+def handle_fetch(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        symbol = str(body.get("symbol") or "").strip()
+        source = str(body.get("source") or "auto").strip()
+        force_refresh = bool(body.get("force_refresh", False))
+        entry = REGISTRY.fetch_external_series(symbol, source=source, force_refresh=force_refresh)
+        return 200, {"dataset": entry, "datasets": REGISTRY.list_datasets()}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+    except DataFeedError as exc:
+        return exc.status_code, {"error": str(exc)}
+    except Exception as exc:
+        return 503, {"error": f"Feed error: {exc}"}
+
+
+def handle_ticker_search(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    q = str(params.get("q") or "").strip()
+    try:
+        limit = max(1, min(20, int(params.get("limit", 10))))
+    except Exception:
+        limit = 10
+    loaded_ids = {d["id"].upper() for d in REGISTRY.list_datasets()}
+    results = REGISTRY.feeds.search_tickers(q, loaded_symbols=loaded_ids, limit=limit)
+    return 200, {"query": q, "results": results}
+
+
+def handle_states(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(params)
+        chain, _ = REGISTRY.get_chain(**p)
+        return 200, {
+            "states": [
+                {
+                    "name": s.name,
+                    "short_name": s.short_name,
+                    "description": s.description,
+                    "color": s.color,
+                }
+                for s in chain.states
+            ]
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_matrix(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(params)
+        chain, _ = REGISTRY.get_chain(**p)
+        return 200, {
+            "states": [s.name for s in chain.states],
+            "matrix": chain.transition_matrix.tolist(),
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_dashboard(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(params)
+        chain, meta = REGISTRY.get_chain(**p)
+        payload = chain.to_dashboard_payload(dataset_id=meta["id"], dataset_name=meta["name"])
+        payload["datasets"] = REGISTRY.list_datasets()
+        return 200, payload
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_predict(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        chain, _ = REGISTRY.get_chain(**p)
+        state_name = body.get("state") or chain.metadata.get("current_state") or chain.states[-1].name
+        steps_int = int(body.get("steps", 5))
+        if steps_int < 1 or steps_int > 120:
+            raise ValueError("'steps' must be an integer between 1 and 120.")
+
+        probs = chain.next_state_probs(state_name, steps_int)
+        trajectory = chain.probability_trajectory(state_name, max_steps=max(steps_int, 20))
+        simulation = chain.simulate(state_name, steps_int)
+        recs = chain.get_recommendations(state_name)
+
+        return 200, {
+            "state": state_name,
+            "steps": steps_int,
+            "probabilities": [{"state": name, "prob": round(prob, 5)} for name, prob in probs],
+            "trajectory": trajectory,
+            "simulation": simulation,
+            "recommendations": recs,
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_recommend(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        chain, _ = REGISTRY.get_chain(**p)
+        state_name = body.get("state")
+        if not state_name:
+            raise ValueError("Missing 'state' parameter.")
+        recs = chain.get_recommendations(state_name)
+        return 200, {"state": state_name, "recommendations": recs}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_montecarlo(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        chain, _ = REGISTRY.get_chain(**p)
+        start_state = body.get("state") or chain.metadata.get("current_state")
+        horizon = int(body.get("horizon", 30))
+        n_paths = int(body.get("n_paths", 500))
+        seed = body.get("seed")
+        seed_int = int(seed) if seed is not None and str(seed).strip() != "" else None
+        result = chain.run_monte_carlo(start_state=start_state, horizon=horizon, n_paths=n_paths, seed=seed_int)
+        return 200, result
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_montecarlo_shock(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        chain, _ = REGISTRY.get_chain(**p)
+        shock_state = body.get("shock_state") or None
+        shock_days = int(body.get("shock_days", 10))
+        start_state = body.get("state") or chain.metadata.get("current_state")
+        horizon = int(body.get("horizon", 45))
+        n_paths = int(body.get("n_paths", 500))
+        seed = int(body.get("seed", 2026))
+        result = run_shock_monte_carlo(
+            chain,
+            shock_state=shock_state,
+            shock_days=shock_days,
+            start_state=start_state,
+            horizon=horizon,
+            n_paths=n_paths,
+            seed=seed,
+        )
+        return 200, result
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_backtest(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        chain, _ = REGISTRY.get_chain(**p)
+        result = chain.run_backtest(
+            strategy_type=str(body.get("strategy_type") or "signal_map"),
+            state_weights=body.get("state_weights") if isinstance(body.get("state_weights"), dict) else None,
+            train_ratio=float(body.get("train_ratio", 0.6)),
+            cost_bps=float(body.get("cost_bps", 5.0)),
+            cash_rate=float(body.get("cash_rate", 0.04)),
+            refit_window=int(body.get("refit_window", 63)),
+        )
+        return 200, result
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+# ---------------- Phase 2 Handlers ----------------
+
+def handle_cross_market(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        ds_ids = body.get("datasets")
+        if not isinstance(ds_ids, list) or len(ds_ids) < 2:
+            ds_ids = [d["id"] for d in REGISTRY.list_datasets()[:4]]
+        ds_map = {ds_id: REGISTRY.get_dataset_df(ds_id) for ds_id in ds_ids}
+        ref_id = str(body.get("reference_dataset") or p["dataset_id"])
+        if ref_id not in ds_map:
+            ref_id = ds_ids[0]
+        res = compute_cross_market_analysis(
+            ds_map,
+            reference_id=ref_id,
+            regime_mode=p["regime_mode"],
+            threshold=p["threshold"],
+            start_date=p["start_date"],
+            end_date=p["end_date"],
+        )
+        return 200, res
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_macro_transitions(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        ref_df, ref_name = REGISTRY.get_dataset_df(p["dataset_id"])
+        macro_id = str(body.get("macro_dataset") or "vix_macro")
+        macro_df, macro_name = REGISTRY.get_dataset_df(macro_id)
+        z_levels = body.get("z_levels") or [-1.0, 0.0, 1.0, 2.0]
+        res = compute_macro_conditioned_transitions(
+            ref_df,
+            macro_df,
+            ref_name=ref_name,
+            macro_name=macro_name,
+            regime_mode=p["regime_mode"],
+            threshold=p["threshold"],
+            start_date=p["start_date"],
+            end_date=p["end_date"],
+            z_levels=[float(z) for z in z_levels],
+        )
+        return 200, res
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+# ---------------- Phase 3 Handlers ----------------
+
+def handle_portfolio_backtest(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        ds_ids = body.get("datasets")
+        if not isinstance(ds_ids, list) or len(ds_ids) < 2:
+            ds_ids = ["sp500", "qqq_macro", "tlt_macro", "gld_macro"]
+        ds_map = {ds_id: REGISTRY.get_dataset_df(ds_id) for ds_id in ds_ids}
+        ref_id = str(body.get("reference_dataset") or p["dataset_id"])
+        vol_target = body.get("vol_target")
+        vt_val = float(vol_target) if vol_target is not None and str(vol_target).strip() != "" else None
+        res = run_portfolio_backtest(
+            ds_map,
+            reference_id=ref_id,
+            regime_mode=p["regime_mode"],
+            threshold=p["threshold"],
+            start_date=p["start_date"],
+            end_date=p["end_date"],
+            engine=str(body.get("engine") or "regime_risk_parity"),
+            custom_weights=body.get("custom_weights") if isinstance(body.get("custom_weights"), dict) else None,
+            train_ratio=float(body.get("train_ratio", 0.6)),
+            refit_window=int(body.get("refit_window", 63)),
+            cost_bps=float(body.get("cost_bps", 5.0)),
+            cash_rate=float(body.get("cash_rate", 0.04)),
+            vol_target=vt_val,
+            max_leverage=float(body.get("max_leverage", 1.0)),
+        )
+        return 200, res
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_robustness_audit(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        df, _ = REGISTRY.get_dataset_df(p["dataset_id"])
+        res = run_robustness_audit(
+            df,
+            regime_mode=p["regime_mode"],
+            threshold=p["threshold"],
+            start_date=p["start_date"],
+            end_date=p["end_date"],
+            strategy_type=str(body.get("strategy_type") or "signal_map"),
+            state_weights=body.get("state_weights") if isinstance(body.get("state_weights"), dict) else None,
+            train_ratio=float(body.get("train_ratio", 0.6)),
+            cost_bps=float(body.get("cost_bps", 5.0)),
+            cash_rate=float(body.get("cash_rate", 0.04)),
+            n_perm=int(body.get("n_perm", 250)),
+        )
+        return 200, res
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+# ---------------- Phase 4 Handlers (Experiments, Alerts, Reports) ----------------
+
+def handle_list_experiments() -> Tuple[int, Dict[str, Any]]:
+    return 200, {"experiments": REGISTRY.storage.list_experiments()}
+
+
+def handle_save_experiment(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        name = str(body.get("name") or "")
+        notes = str(body.get("notes") or "")
+        params = body.get("params") if isinstance(body.get("params"), dict) else {}
+        metrics = body.get("metrics") if isinstance(body.get("metrics"), dict) else {}
+        saved = REGISTRY.storage.save_experiment(name=name, params=params, metrics=metrics, notes=notes)
+        return 200, {"experiment": saved, "experiments": REGISTRY.storage.list_experiments()}
+    except Exception as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_delete_experiment(exp_id: int) -> Tuple[int, Dict[str, Any]]:
+    deleted = REGISTRY.storage.delete_experiment(exp_id)
+    return 200, {"deleted": deleted, "experiments": REGISTRY.storage.list_experiments()}
+
+
+def handle_list_alerts() -> Tuple[int, Dict[str, Any]]:
+    return 200, {
+        "rules": REGISTRY.storage.list_alert_rules(),
+        "events": REGISTRY.storage.list_alert_events(),
+    }
+
+
+def handle_create_alert(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        rule = REGISTRY.storage.create_alert_rule(
+            name=str(body.get("name") or ""),
+            dataset_id=str(body.get("dataset_id") or "sp500"),
+            regime_mode=str(body.get("regime_mode") or "returns_3"),
+            condition_type=str(body.get("condition_type") or "regime_flip"),
+            threshold_value=float(body.get("threshold_value", 1.0)),
+            webhook_url=str(body.get("webhook_url") or ""),
+        )
+        return 200, {"rule": rule, "rules": REGISTRY.storage.list_alert_rules()}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_delete_alert(rule_id: int) -> Tuple[int, Dict[str, Any]]:
+    deleted = REGISTRY.storage.delete_alert_rule(rule_id)
+    return 200, {"deleted": deleted, "rules": REGISTRY.storage.list_alert_rules()}
+
+
+def _default_webhook_post(url: str, payload: Dict[str, Any]) -> None:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload, allow_nan=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=5.0):
+        pass
+
+
+def handle_evaluate_alerts(
+    body: Dict[str, Any],
+    webhook_sender: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+) -> Tuple[int, Dict[str, Any]]:
+    sender = webhook_sender or _default_webhook_post
+    rules = REGISTRY.storage.list_alert_rules()
+    newly_triggered: List[Dict[str, Any]] = []
+    evaluated_count = 0
+
+    for rule in rules:
+        if not rule.get("enabled", True):
+            continue
+        evaluated_count += 1
+        try:
+            chain, meta = REGISTRY.get_chain(
+                dataset_id=rule["dataset_id"],
+                regime_mode=rule["regime_mode"],
+            )
+        except ValueError:
+            continue
+
+        eval_date = str(chain.metadata.get("latest_date") or "unknown")
+        cur_state = str(chain.metadata.get("current_state") or "")
+        prev_state = chain.state_sequence[-2] if len(chain.state_sequence) >= 2 else cur_state
+        streak = int(chain.metadata.get("current_streak") or 0)
+        cur_dd = float(chain.stats.get("current_drawdown") or 0.0)
+        cur_ent = float(chain.hmm_result.entropy[-1]) if chain.hmm_result is not None else 0.0
+        cond = rule["condition_type"]
+        thr = float(rule["threshold_value"])
+
+        triggered = False
+        msg = ""
+        if cond == "regime_flip" and cur_state != prev_state:
+            triggered = True
+            msg = f"{meta['name']} flipped from {prev_state} → {cur_state} on {eval_date}"
+        elif cond == "streak_gte" and streak >= thr:
+            triggered = True
+            msg = f"{meta['name']} in {cur_state} for {streak} consecutive days (threshold ≥ {int(thr)}d)"
+        elif cond == "entropy_gte" and cur_ent >= thr:
+            triggered = True
+            msg = f"{meta['name']} HMM entropy reached {cur_ent:.2f} (threshold ≥ {thr:.2f})"
+        elif cond == "drawdown_lte" and (cur_dd * 100.0) <= thr:
+            triggered = True
+            msg = f"{meta['name']} drawdown at {cur_dd * 100.0:.2f}% (threshold ≤ {thr:.2f}%)"
+
+        if triggered:
+            evt_payload = {
+                "rule_id": rule["id"],
+                "dataset": meta["name"],
+                "date": eval_date,
+                "current_state": cur_state,
+                "streak": streak,
+                "drawdown_pct": round(cur_dd * 100.0, 2),
+                "entropy": round(cur_ent, 4),
+            }
+            recorded = REGISTRY.storage.record_alert_event(
+                rule_id=rule["id"],
+                rule_name=rule["name"],
+                dataset_id=rule["dataset_id"],
+                eval_date=eval_date,
+                message=msg,
+                payload=evt_payload,
+            )
+            if recorded is not None:
+                newly_triggered.append(recorded)
+                if rule.get("webhook_url"):
+                    try:
+                        sender(rule["webhook_url"], {"text": msg, **evt_payload})
+                    except Exception:
+                        pass
+
+    return 200, {
+        "evaluated": evaluated_count,
+        "newly_triggered": newly_triggered,
+        "events": REGISTRY.storage.list_alert_events(),
+    }
+
+
+def handle_report_markdown(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        chain, meta = REGISTRY.get_chain(**p)
+        dashboard = body.get("dashboard") or chain.to_dashboard_payload(dataset_id=meta["id"], dataset_name=meta["name"])
+        forecast = body.get("forecast")
+        if forecast is None:
+            _, forecast = handle_predict({**body, "steps": int(body.get("steps", 10))})
+        mc = body.get("monte_carlo")
+        if mc is None:
+            mc = chain.run_monte_carlo(horizon=30, n_paths=400, seed=2026)
+        bt = body.get("backtest")
+        if bt is None and len(chain.returns) >= 60:
+            bt = chain.run_backtest(train_ratio=0.6)
+        md = generate_markdown_tear_sheet(dashboard, forecast=forecast, monte_carlo=mc, backtest=bt)
+        return 200, {
+            "filename": f"regime-memo-{meta['id']}-{p['regime_mode']}.md",
+            "markdown": md,
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+# ---------------- Phase 5 Async Jobs ----------------
+
+def handle_submit_job(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    job_type = str(body.get("type") or "").strip().lower()
+    payload = body.get("payload") if isinstance(body.get("payload"), dict) else {}
+    dispatch = {
+        "montecarlo": lambda: handle_montecarlo(payload),
+        "robustness": lambda: handle_robustness_audit(payload),
+        "portfolio": lambda: handle_portfolio_backtest(payload),
+        "shock": lambda: handle_montecarlo_shock(payload),
+    }
+    if job_type not in dispatch:
+        return 400, {"error": f"Unsupported job type '{job_type}'. Choose from {sorted(dispatch.keys())}."}
+    job = JOBS.submit(job_type, dispatch[job_type])
+    return 202, {"job": job}
+
+
+def handle_get_job(job_id: str) -> Tuple[int, Dict[str, Any]]:
+    job = JOBS.get(job_id)
+    if job is None:
+        return 404, {"error": f"Job '{job_id}' not found."}
+    return 200, {"job": job}
+
+
+# ---------------- Phase 6–10 Handlers ----------------
+
+def handle_hsmm_bocpd(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        chain, _ = REGISTRY.get_chain(**p)
+        colors = {s.name: s.color for s in chain.states}
+        hsmm = analyze_hsmm_durations(
+            chain.state_sequence,
+            chain.state_names,
+            state_colors=colors,
+            max_dur=int(body.get("max_dur", 35)),
+        )
+        bocpd = run_bocpd(
+            chain.returns,
+            dates=chain.return_dates.tolist(),
+            hazard_lambda=float(body.get("hazard_lambda", 80.0)),
+        )
+        bocpd.pop("full_cp_prob", None)
+        hier = compute_hierarchical_regimes(chain)
+        return 200, {"hsmm": hsmm, "bocpd": bocpd, "hierarchical": hier}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_copula_mc(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        ds_ids = body.get("datasets")
+        if not isinstance(ds_ids, list) or len(ds_ids) < 2:
+            ds_ids = ["sp500", "qqq_macro", "tlt_macro", "gld_macro"]
+        ds_map = {ds_id: REGISTRY.get_dataset_df(ds_id) for ds_id in ds_ids}
+        res = run_copula_msgarch_mc(
+            ds_map,
+            reference_id=str(body.get("reference_dataset") or p["dataset_id"]),
+            regime_mode=p["regime_mode"],
+            threshold=p["threshold"],
+            horizon=int(body.get("horizon", 30)),
+            n_paths=int(body.get("n_paths", 500)),
+            seed=int(body.get("seed", 2026)),
+        )
+        return 200, res
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_options_surface(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        spot_df, _ = REGISTRY.get_dataset_df(p["dataset_id"])
+        vix_df = None
+        try:
+            vix_df, _ = REGISTRY.get_dataset_df(str(body.get("vix_dataset") or "vix_macro"))
+        except ValueError:
+            vix_df = None
+        return 200, compute_vol_surface_analytics(spot_df, vix_df)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_options_hedge(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        spot_df, _ = REGISTRY.get_dataset_df(p["dataset_id"])
+        vix_df = None
+        try:
+            vix_df, _ = REGISTRY.get_dataset_df(str(body.get("vix_dataset") or "vix_macro"))
+        except ValueError:
+            vix_df = None
+        res = run_tail_hedge_backtest(
+            spot_df,
+            vix_df,
+            regime_mode=p["regime_mode"],
+            hedge_type=str(body.get("hedge_type") or "protective_put"),
+            otm_pct=float(body.get("otm_pct", 0.05)),
+            trigger_prob=float(body.get("trigger_prob", 0.35)),
+            roll_spread_pct=float(body.get("roll_spread_pct", 0.04)),
+            risk_free=float(body.get("risk_free", 0.04)),
+            train_ratio=float(body.get("train_ratio", 0.5)),
+            refit_window=int(body.get("refit_window", 126)),
+        )
+        return 200, res
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_execution_backtest(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        chain, _ = REGISTRY.get_chain(**p)
+        res = run_microstructure_backtest(
+            chain,
+            initial_capital=float(body.get("initial_capital", 100000.0)),
+            adv_dollars=float(body.get("adv_dollars", 50_000_000.0)),
+            base_spread_bps=float(body.get("base_spread_bps", 2.0)),
+            stress_spread_mult=float(body.get("stress_spread_mult", 3.0)),
+            impact_kappa=float(body.get("impact_kappa", 0.25)),
+            use_market_impact=bool(body.get("use_market_impact", True)),
+            dividend_yield=float(body.get("dividend_yield", 0.015)),
+            cash_rate=float(body.get("cash_rate", 0.04)),
+            tax_lot_method=str(body.get("tax_lot_method") or "fifo"),
+            apply_taxes=bool(body.get("apply_taxes", True)),
+            state_weights=body.get("state_weights") if isinstance(body.get("state_weights"), dict) else None,
+            train_ratio=float(body.get("train_ratio", 0.6)),
+        )
+        return 200, res
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_paper_list(workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    portfolios = REGISTRY.paper.list_portfolios(workspace_id=workspace_id)
+    detailed = [REGISTRY.paper.get_portfolio(p["id"], workspace_id=workspace_id) for p in portfolios]
+    return 200, {"portfolios": detailed}
+
+
+def handle_paper_create(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        pf = REGISTRY.paper.create_portfolio(
+            name=str(body.get("name") or "Regime Paper Desk"),
+            dataset_id=str(body.get("dataset_id") or "sp500"),
+            regime_mode=str(body.get("regime_mode") or "returns_3"),
+            initial_cash=float(body.get("initial_cash", 100000.0)),
+            max_drawdown_limit=float(body.get("max_drawdown_limit", 0.12)),
+            workspace_id=workspace_id,
+        )
+        return 200, {"portfolio": pf}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_paper_rebalance(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        pid = int(body.get("portfolio_id", 0))
+        pf = REGISTRY.paper.get_portfolio(pid, workspace_id=workspace_id)
+        chain, _ = REGISTRY.get_chain(dataset_id=pf["dataset_id"], regime_mode=pf["regime_mode"])
+        trade_date = str(body.get("trade_date") or chain.metadata.get("latest_date") or "2026-05-15")
+        price = float(body.get("market_price") or chain.metadata.get("latest_close") or 100.0)
+        cur_state = str(chain.metadata.get("current_state") or chain.states[-1].name)
+        from model import DEFAULT_BACKTEST_WEIGHTS
+
+        default_w = DEFAULT_BACKTEST_WEIGHTS.get(pf["regime_mode"], {}).get(cur_state, 0.5)
+        target_w = float(body.get("target_weight") if body.get("target_weight") is not None else default_w)
+        res = REGISTRY.paper.execute_rebalance(
+            portfolio_id=pid,
+            trade_date=trade_date,
+            symbol=pf["dataset_id"].upper(),
+            market_price=price,
+            target_weight=target_w,
+            current_regime=cur_state,
+            workspace_id=workspace_id,
+        )
+        return 200, res
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_paper_reset(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        pid = int(body.get("portfolio_id", 0))
+        pf = REGISTRY.paper.reset_circuit_breaker(pid, workspace_id=workspace_id)
+        return 200, {"portfolio": pf}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_drift(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        chain, _ = REGISTRY.get_chain(**p)
+        return 200, compute_drift_diagnostics(chain, recent_window=int(body.get("recent_window", 63)))
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_factors(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        chain, _ = REGISTRY.get_chain(**p)
+        return 200, compute_regime_factor_attribution(
+            chain,
+            state_weights=body.get("state_weights") if isinstance(body.get("state_weights"), dict) else None,
+            rf_annual=float(body.get("rf_annual", 0.04)),
+        )
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_copilot(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        query = str(body.get("query") or "")
+
+        def runner(tool_name: str, args: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+            routes = {
+                "dashboard": handle_dashboard,
+                "hsmm_bocpd": handle_hsmm_bocpd,
+                "options": handle_options_hedge,
+                "portfolio": handle_portfolio_backtest,
+                "robustness": handle_robustness_audit,
+                "shock": handle_montecarlo_shock,
+                "factors": handle_factors,
+                "drift": handle_drift,
+                "cross_market": handle_cross_market,
+                "backtest": handle_backtest,
+            }
+            fn = routes.get(tool_name)
+            return fn(args) if fn else (400, {"error": f"Unknown tool {tool_name}"})
+
+        return 200, run_grounded_copilot(query, body, tool_runner=runner)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_list_workspaces() -> Tuple[int, Dict[str, Any]]:
+    return 200, {"workspaces": REGISTRY.auth.list_workspaces()}
+
+
+def handle_create_workspace(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        ws = REGISTRY.auth.create_workspace(
+            workspace_id=str(body.get("workspace_id") or ""),
+            name=str(body.get("name") or ""),
+            admin_role=str(body.get("role") or "admin"),
+        )
+        return 200, ws
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def _dataset_fingerprint(df: pd.DataFrame) -> str:
+    import hashlib
+
+    sample = f"{len(df)}|{df['observation_date'].iloc[0]}|{df['observation_date'].iloc[-1]}|{float(df['value'].sum()):.6f}"
+    return hashlib.sha256(sample.encode("utf-8")).hexdigest()[:24]
+
+
+def handle_list_lineage(workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    return 200, {"manifests": REGISTRY.auth.list_manifests(workspace_id=workspace_id)}
+
+
+def handle_create_lineage(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        seed = int(body.get("seed", 2026))
+        df, _ = REGISTRY.get_dataset_df(p["dataset_id"])
+        chain, _ = REGISTRY.get_chain(**p)
+        mc = chain.run_monte_carlo(horizon=30, n_paths=300, seed=seed)
+        metrics = {
+            "cagr": chain.stats["cagr"],
+            "sharpe_ratio": chain.stats["sharpe_ratio"],
+            "mc_median_price": mc["summary"]["median_price"],
+            "mc_var_95": mc["summary"]["var_95"],
+        }
+        matrix = [[float(v) for v in row] for row in chain.transition_matrix]
+        manifest = REGISTRY.auth.save_manifest(
+            workspace_id=workspace_id,
+            name=str(body.get("name") or f"{p['dataset_id']} {p['regime_mode']}"),
+            dataset_id=p["dataset_id"],
+            dataset_fingerprint=_dataset_fingerprint(df),
+            params=p,
+            seed=seed,
+            metrics=metrics,
+            matrix=matrix,
+        )
+        return 200, {"manifest": manifest}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_replay_lineage(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        manifest_id = str(body.get("manifest_id") or "")
+        manifest = REGISTRY.auth.get_manifest(manifest_id, workspace_id=workspace_id)
+        p = manifest["params"]
+        seed = int(manifest["seed"])
+        chain, _ = REGISTRY.get_chain(**p)
+        mc = chain.run_monte_carlo(horizon=30, n_paths=300, seed=seed)
+        replayed_metrics = {
+            "cagr": chain.stats["cagr"],
+            "sharpe_ratio": chain.stats["sharpe_ratio"],
+            "mc_median_price": mc["summary"]["median_price"],
+            "mc_var_95": mc["summary"]["var_95"],
+        }
+        replayed_matrix = [[float(v) for v in row] for row in chain.transition_matrix]
+
+        import numpy as np
+
+        mat_diff = float(np.max(np.abs(np.asarray(replayed_matrix) - np.asarray(manifest["matrix"]))))
+        metric_diff = max(abs(float(replayed_metrics[k]) - float(manifest["metrics"][k])) for k in replayed_metrics)
+        max_diff = max(mat_diff, metric_diff)
+        return 200, {
+            "manifest_id": manifest_id,
+            "sha256": manifest["sha256"],
+            "verified_exact": bool(max_diff <= 1e-12),
+            "max_abs_diff": max_diff,
+            "replayed_metrics": replayed_metrics,
+        }
+    except PermissionError as exc:
+        return 403, {"error": str(exc)}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_list_plugins() -> Tuple[int, Dict[str, Any]]:
+    return 200, {"plugins": PLUGINS.list_plugins()}
+
+
+# ---------------- Live Portfolio View Handlers ----------------
+
+def _all_available_datasets() -> Dict[str, Tuple[pd.DataFrame, str]]:
+    out: Dict[str, Tuple[pd.DataFrame, str]] = {}
+    for meta in REGISTRY.list_datasets():
+        ds_id = meta["id"]
+        try:
+            out[ds_id] = REGISTRY.get_dataset_df(ds_id)
+        except ValueError:
+            continue
+    return out
+
+
+def handle_portfolio_overview(params: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        avail = _all_available_datasets()
+        default_pid = REGISTRY.portfolios.ensure_default_portfolio(avail, workspace_id=workspace_id)
+        pid_raw = params.get("portfolio_id")
+        pid = int(pid_raw) if pid_raw not in (None, "", "null") else default_pid
+        p = _parse_model_params(params)
+        chain, _ = REGISTRY.get_chain(**p)
+        engine_override = str(params.get("target_engine") or "").strip() or None
+        analysis = REGISTRY.portfolios.analyze_portfolio(
+            portfolio_id=pid,
+            available_datasets=avail,
+            active_chain=chain,
+            start_date=p["start_date"],
+            end_date=p["end_date"],
+            target_engine_override=engine_override,
+            workspace_id=workspace_id,
+        )
+        portfolios_list = REGISTRY.portfolios.list_portfolios(workspace_id=workspace_id)
+        return 200, {
+            "portfolios": portfolios_list,
+            **analysis,
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_create(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        avail = _all_available_datasets()
+        created = REGISTRY.portfolios.create_portfolio(
+            name=str(body.get("name") or "New Regime Portfolio"),
+            initial_capital=float(body.get("initial_capital", 100000.0)),
+            template_id=str(body.get("template_id") or "core_all_weather"),
+            available_datasets=avail,
+            target_engine=str(body.get("target_engine") or "regime_risk_parity"),
+            workspace_id=workspace_id,
+        )
+        return 200, {
+            "portfolio": created,
+            "portfolios": REGISTRY.portfolios.list_portfolios(workspace_id=workspace_id),
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_delete(portfolio_id: int, workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        deleted = REGISTRY.portfolios.delete_portfolio(portfolio_id, workspace_id=workspace_id)
+        return 200, {
+            "deleted": deleted,
+            "portfolios": REGISTRY.portfolios.list_portfolios(workspace_id=workspace_id),
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_template(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        avail = _all_available_datasets()
+        pid = int(body.get("portfolio_id") or REGISTRY.portfolios.ensure_default_portfolio(avail, workspace_id=workspace_id))
+        tpl_id = str(body.get("template_id") or "core_all_weather")
+        cap = float(body["total_capital"]) if body.get("total_capital") not in (None, "") else None
+        REGISTRY.portfolios.apply_template(
+            portfolio_id=pid,
+            template_id=tpl_id,
+            available_datasets=avail,
+            total_capital=cap,
+            workspace_id=workspace_id,
+        )
+        return handle_portfolio_overview({**body, "portfolio_id": pid}, workspace_id=workspace_id)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_upsert_position(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        avail = _all_available_datasets()
+        pid = int(body.get("portfolio_id") or REGISTRY.portfolios.ensure_default_portfolio(avail, workspace_id=workspace_id))
+        if body.get("cash") not in (None, ""):
+            REGISTRY.portfolios.update_portfolio_settings(
+                portfolio_id=pid,
+                cash=float(body["cash"]),
+                name=str(body.get("name") or "") or None,
+                target_engine=str(body.get("target_engine") or "") or None,
+                workspace_id=workspace_id,
+            )
+        if body.get("dataset_id"):
+            ds_id = str(body["dataset_id"]).strip()
+            if ds_id not in avail:
+                raise ValueError(f"Dataset '{ds_id}' not found.")
+            df, ds_name = avail[ds_id]
+            latest_px = float(df["value"].iloc[-1])
+            latest_date = df["observation_date"].iloc[-1].strftime("%Y-%m-%d")
+            avg_cost = float(body.get("avg_cost") or latest_px)
+            shares = float(body.get("shares", 0.0))
+            REGISTRY.portfolios.upsert_position(
+                portfolio_id=pid,
+                dataset_id=ds_id,
+                shares=shares,
+                avg_cost=avg_cost,
+                asset_class=str(body.get("asset_class") or ""),
+                trade_date=latest_date,
+                dataset_name=ds_name,
+                workspace_id=workspace_id,
+            )
+        return handle_portfolio_overview({**body, "portfolio_id": pid}, workspace_id=workspace_id)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_remove_position(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        avail = _all_available_datasets()
+        pid = int(body.get("portfolio_id") or REGISTRY.portfolios.ensure_default_portfolio(avail, workspace_id=workspace_id))
+        ds_id = str(body.get("dataset_id") or "").strip()
+        if not ds_id:
+            raise ValueError("dataset_id is required.")
+        latest_px = float(avail[ds_id][0]["value"].iloc[-1]) if ds_id in avail else None
+        credit_cash = bool(body.get("credit_cash", True))
+        REGISTRY.portfolios.delete_position(
+            portfolio_id=pid,
+            dataset_id=ds_id,
+            latest_price=latest_px,
+            credit_cash=credit_cash,
+            workspace_id=workspace_id,
+        )
+        return handle_portfolio_overview({**body, "portfolio_id": pid}, workspace_id=workspace_id)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_rebalance(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        avail = _all_available_datasets()
+        pid = int(body.get("portfolio_id") or REGISTRY.portfolios.ensure_default_portfolio(avail, workspace_id=workspace_id))
+        p = _parse_model_params(body)
+        chain, _ = REGISTRY.get_chain(**p)
+        engine_override = str(body.get("target_engine") or "").strip() or None
+        res = REGISTRY.portfolios.execute_rebalance_ticket(
+            portfolio_id=pid,
+            available_datasets=avail,
+            active_chain=chain,
+            target_engine_override=engine_override,
+            slippage_bps=float(body.get("slippage_bps", 5.0)),
+            workspace_id=workspace_id,
+        )
+        portfolios_list = REGISTRY.portfolios.list_portfolios(workspace_id=workspace_id)
+        return 200, {
+            **res,
+            "portfolios": portfolios_list,
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}

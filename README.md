@@ -1,110 +1,44 @@
-# Meridian Markets
+# REGIME // Minimal Cyber-Sigilism Quantitative Market Terminal (`v7.0`)
 
-A market-data workspace with charts, symbol search, watchlists, and portfolios.
+An institutional-grade quantitative market regime, portfolio management, and stochastic risk platform implementing **all 10 roadmap phases** ([ROADMAP_SPEC.md](ROADMAP_SPEC.md) + [LONG_TERM_ROADMAP.md](LONG_TERM_ROADMAP.md)) in a Minimal Cyber-Sigilism obsidian-chrome & silverpoint-alabaster interface.
 
-[Open the dashboard](https://market-data-dashboard-production.up.railway.app/)
+> **Previous Version Backup (Meridian Markets v1):** The original React + Node.js + SQLite + Alpaca **Meridian Markets** dashboard is safely archived on the [`archive/meridian-markets-v1`](https://github.com/bjnorwalk/meridian_markets/tree/archive/meridian-markets-v1) branch and immutable tag [`meridian-markets-v1-backup`](https://github.com/bjnorwalk/meridian_markets/tree/meridian-markets-v1-backup) (`8318e65`).
 
-![Meridian dashboard showing MSFT with the one-month chart and delayed-data status](docs/images/demo.jpg)
+## Core Highlights
 
-MSFT selected with the 1M chart. This capture displays 16-minute delayed data and an unavailable market-hours status. The app initially showed demo fallback while loading; displayed values are not independently verified.
+- **First-Class Portfolio View (Tab `2`):** SQLite-persisted multi-asset holdings ledger, live NAV / Day P&L / Unrealized P&L, covariance component risk attribution, Allocation & Risk Budget donut with target drift markers, preset templates (*All-Weather*, *60/40 Classic*, *Growth Tilt*, *Defensive Barbell*), regime-conditioned portfolio stress breakdown, and one-click regime rebalance execution with trade blotter ([portfolio_manager.py](backend/portfolio_manager.py), [portfolioView.js](frontend/js/portfolioView.js)).
+- **Instant Live Ticker Lookup (`/`):** Real-time Yahoo Finance autocomplete search by ticker or company name (`NVDA`, `Apple`, `BTC-USD`, `^VIX`, etc.), one-click quick picks, automatic alias resolution, local disk caching, and FRED/Stooq fallbacks ([data_feeds.py](backend/data_feeds.py)).
 
-## The problem
+## Full Feature Matrix (Phases 1–10 · `v7.0`)
 
-Price history, quotes, watchlists, and portfolio information are often spread across separate views. Meridian brings them into one dashboard and explores the application structure needed to connect an interactive frontend to market providers and persistent user data.
+| Phase | Capabilities | Key Modules |
+| :---: | :--- | :--- |
+| **1** | Discrete 3/5-State, 4-State Vol × Trend, Gaussian HMM-3/4, Bootstrap 95% CIs, Chapman–Kolmogorov, AIC/BIC, Rolling 252D Persistence | [model.py](backend/model.py), [hmm.py](backend/hmm.py), [stats_diagnostics.py](backend/stats_diagnostics.py) |
+| **2** | Yahoo Finance / FRED / Stooq Live Feeds & Autocomplete Search, Regime-Conditioned Correlations, Lead–Lag Mutual Information, Macro-Conditioned Logistic Transitions | [data_feeds.py](backend/data_feeds.py), [cross_market.py](backend/cross_market.py) |
+| **3** | Multi-Asset Walk-Forward Portfolio (Risk Parity & Shrinkage Mean-Variance + Vol Target), Live Holdings & Rebalance Portfolio View, 2D Sensitivity + Permutation/DSR Overfit Audit, Shock Stress Monte Carlo | [portfolio_manager.py](backend/portfolio_manager.py), [portfolio_backtest.py](backend/portfolio_backtest.py), [stress_test.py](backend/stress_test.py) |
+| **4** | SQLite Persistence (Datasets, Portfolios, Experiments, Alerts), Chart Brushing, URL Deep-Linking, Markdown Research Tear Sheets | [storage.py](backend/storage.py), [reports.py](backend/reports.py), [check_alerts.py](backend/check_alerts.py) |
+| **5** | OpenAPI 3.1 + Interactive Docs, Async Job Queue, Dual Theme (Obsidian Chrome / Silverpoint Alabaster), `Ctrl+K` Command Palette, Docker | [openapi_spec.py](backend/openapi_spec.py), [server.py](backend/server.py), [Dockerfile](Dockerfile) |
+| **6** | Heavy-Tailed **Student-$t$ HMM (`t-HMM-3`, `t-HMM-4`)**, **HSMM Age-Dependent Exit Hazards**, Causal **BOCPD** Structural Breaks, **MS-GARCH + Student-$t$ Copula Monte Carlo**, Weekly × Daily Hierarchy | [hmm_student_t.py](backend/hmm_student_t.py), [hsmm.py](backend/hsmm.py) |
+| **7** | Exact Black–Scholes Greeks, VIX/VIX3M Term Structure & **Variance Risk Premium**, **Conditional Tail-Hedge Lab** (Put / Collar / Covered Call / VIX Call) | [options_lab.py](backend/options_lab.py) |
+| **8** | **Execution Microstructure** (Stress Spreads + Square-Root Market Impact + Exact FIFO/HIFO Tax-Lot Ledger), **SQLite Paper-Trading Desk & Drawdown Circuit Breakers**, **Live Brier/PSI Drift Monitor** | [execution_sim.py](backend/execution_sim.py), [paper_trader.py](backend/paper_trader.py), [drift_monitor.py](backend/drift_monitor.py) |
+| **9** | **Regime-Conditioned 5-Factor OLS Attribution** (`MKT/SMB/HML/MOM/QUAL`), **Grounded Tool-Calling AI Quant Copilot** (`Ctrl+J`) with Run-ID Citations | [factors.py](backend/factors.py), [copilot.py](backend/copilot.py) |
+| **10** | **Multi-Tenant Workspaces & RBAC**, **Immutable SHA-256 Lineage Manifests & Bit-for-Bit Replay (`1e-12`)**, **Plugin Hook Registry**, **`regime-sdk`** Python Client | [auth_workspaces.py](backend/auth_workspaces.py), [plugins.py](backend/plugins.py), [regime_sdk](regime_sdk/client.py) |
 
-This is a demonstration application. Some views use fallback data, and live coverage depends on provider access.
+## Quick Start
 
-## Try it in one minute
-
-1. Open the dashboard and select a symbol from the watchlist.
-2. Change the chart timeframe and inspect the instrument details.
-3. Try symbol search and adjust the dashboard layout.
-4. For account-dependent features, follow the app's sign-in flow.
-
-Treat displayed values as demonstration data: feeds may be delayed, synthetic, or unavailable.
-
-## Engineering work in this repository
-
-The project includes the dashboard UI, market-data hooks and clients, server-side provider adapters, account handling, and SQLite persistence. The layout-preference extraction separates parsing, persistence, state, and controls from the main application component.
-
-Charts and tables use supporting libraries. Market prices and fundamentals come from external providers; the repository implements the application that requests, stores, and presents that information.
-
-## Architecture
-
-```text
-React + TypeScript dashboard
-  ├─ Components: charts, watchlists and portfolio views
-  ├─ Hooks and services: loading, refresh and API access
-  └─ Layout feature: preferences, state and controls
-             │
-             ▼
-Node.js HTTP server
-  ├─ Market adapters → Alpaca / Yahoo Finance
-  └─ Account and user storage → SQLite
+```bash
+python backend/server.py
 ```
 
-Market credentials stay on the server. Account data is stored in SQLite; hosted deployments need persistent storage. The frontend and backend are deployed together through the repository's Node/Docker setup.
+* **Terminal:** http://127.0.0.1:5000
+* **Portfolio View:** http://127.0.0.1:5000/?tab=portfolio
+* **OpenAPI 3.1 Docs:** http://127.0.0.1:5000/api/docs
+* **Shortcuts:** `1`–`7` Tabs · `/` Lookup Ticker · `Ctrl+K` Command Palette · `Ctrl+J` AI Quant Copilot · `U` Upload CSV
 
-## Key decisions and tradeoffs
+## Verification (`43` Automated Tests · Gates `G-01` → `G-16`)
 
-- **Put providers behind server-side adapters.** Credentials stay out of the frontend and provider integration has a defined boundary. Provider permissions, availability, and schema changes still affect the application.
-- **Use SQLite for persistence.** A local database keeps the deployment compact. It requires deliberate volume configuration and a backup plan; this repository does not establish a distributed database architecture.
-- **Allow demo-data fallback.** The dashboard can illustrate interactions when live data is unavailable. This means successful rendering is not evidence that every value is live.
-- **Refactor incrementally.** Layout settings now have a focused feature boundary and regression tests. Further separation of responsibilities in the main application remains worthwhile.
-
-## Current limits
-
-Some Yahoo Finance fundamentals responses fail schema validation, so fields can remain missing even when the application builds and tests pass. Smoke tests use local data and do not establish live-feed correctness.
-
-Optional chat, email, and notification features need separate service configuration. The repository contains no customer database or live trading credentials. This is not a trading execution system.
-
-## Run locally
-
-Use Node.js 24; the server uses `node:sqlite`.
-
-```sh
-npm ci
-npm run dev
+```bash
+python -m unittest discover -s backend/tests -v
 ```
 
-Open [localhost:5180](http://localhost:5180). For live data, copy `.env.example`
-to `.env` and add your own Alpaca credentials. The database is created locally;
-the repository does not include user accounts or portfolios.
-
-## Checks
-
-```sh
-npm run check
-```
-
-This runs lint, smoke tests, and the production build. GitHub Actions runs the same
-checks on pushes and pull requests. Each command can also be run separately.
-
-Smoke tests cover authentication, market endpoints, and strategy behavior. They
-use local test data. For a production-style local run, build first and run
-`npm start`, which defaults to port 4173 unless `PORT` is set.
-
-## Implementation
-
-| Location                                     | Responsibility                                    |
-| -------------------------------------------- | ------------------------------------------------- |
-| `src/components/`                            | Charts, watchlists, portfolio, and analysis views |
-| `src/hooks/useMarketData.ts`                 | Loading and refresh behavior                      |
-| `src/services/`                              | API clients and demo data providers               |
-| `server/alpacaClient.mjs`                    | Market provider requests                          |
-| `server/authApi.mjs`, `server/userStore.mjs` | Accounts and SQLite storage                       |
-| `server/start.mjs`                           | Production HTTP server                            |
-
-The source also includes screeners, strategy tools, and an optional market chat.
-Chat uses Ollama or Groq and needs its own service configuration. Email and
-notifications also need separate configuration. These are application features,
-not requirements for running the core dashboard.
-
-## Deployment
-
-`Dockerfile` and `railway.json` describe the Node deployment. Set credentials in
-the hosting environment, set `PORT` for the service, and point `DATA_DIR` at
-persistent storage. GitHub Pages cannot run the Node/SQLite backend.
-
-This is a demonstration application. Data may be delayed or synthetic, and the
-repository does not include live trading credentials or customer data.
+> **Disclaimer:** Educational and quantitative research simulation only; does not constitute financial advice.

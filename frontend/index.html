@@ -1,0 +1,1550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>REGIME // Quantitative Markov Market Terminal</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+    <!-- Subtle Ambient Cyber-Sigil Geometric Watermark -->
+    <svg class="ambient-sigil" viewBox="0 0 600 600" aria-hidden="true">
+        <g fill="none" stroke="currentColor" stroke-width="0.65">
+            <circle cx="300" cy="300" r="240" stroke-dasharray="2 8" />
+            <circle cx="300" cy="300" r="168" opacity="0.55" />
+            <path d="M300 18 L314 286 L582 300 L314 314 L300 582 L286 314 L18 300 L286 286 Z" />
+            <path d="M130 130 Q300 265 470 130 Q335 300 470 470 Q300 335 130 470 Q265 300 130 130 Z" opacity="0.5" />
+            <line x1="300" y1="0" x2="300" y2="600" opacity="0.28" />
+            <line x1="0" y1="300" x2="600" y2="300" opacity="0.28" />
+        </g>
+    </svg>
+
+    <!-- Top Terminal Command Bar -->
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand">
+                <div class="brand-mark" aria-hidden="true">
+                    <svg class="brand-sigil-svg" viewBox="0 0 40 40" fill="none">
+                        <path d="M20 2 L22.5 17.5 L38 20 L22.5 22.5 L20 38 L17.5 22.5 L2 20 L17.5 17.5 Z" stroke="currentColor" stroke-width="1.2" />
+                        <path d="M9 9 Q20 17 31 9 Q23 20 31 31 Q20 23 9 31 Q17 20 9 9 Z" stroke="currentColor" stroke-width="0.85" opacity="0.7" />
+                        <circle cx="20" cy="20" r="2.2" fill="currentColor" />
+                    </svg>
+                </div>
+                <div class="brand-copy">
+                    <div class="brand-title">REGIME <span class="brand-version">SIGIL // v7</span></div>
+                    <div class="brand-sub">Stochastic Markov, Student-t HMM &amp; Quant Execution Workbench</div>
+                </div>
+            </div>
+
+            <div class="topbar-controls">
+                <div class="dataset-picker">
+                    <label for="dataset-select" class="sr-only">Active Dataset</label>
+                    <span class="picker-label">SERIES</span>
+                    <select id="dataset-select" class="select-compact"></select>
+                </div>
+
+                <!-- Instant Ticker Lookup & Live Fetch Autocomplete -->
+                <div class="ticker-search-wrap" id="ticker-search-wrap">
+                    <form id="ticker-fetch-form" class="fetch-box" autocomplete="off" title="Search any stock, ETF, crypto, or index (press /)">
+                        <span class="search-glyph mono" aria-hidden="true">/</span>
+                        <input
+                            type="text"
+                            id="ticker-fetch-input"
+                            class="fetch-input mono"
+                            placeholder="Lookup NVDA, Apple, BTC..."
+                            aria-label="Search or fetch ticker symbol"
+                            aria-autocomplete="list"
+                            aria-controls="ticker-search-dropdown"
+                        />
+                        <button type="submit" id="ticker-fetch-btn" class="btn btn-secondary btn-xs">Fetch</button>
+                    </form>
+                    <div class="ticker-dropdown hidden" id="ticker-search-dropdown" role="listbox" aria-label="Ticker search results">
+                        <div class="ticker-quick-bar" id="ticker-quick-bar">
+                            <span class="picker-label">QUICK</span>
+                            <button type="button" class="ticker-chip mono" data-quick-sym="NVDA">NVDA</button>
+                            <button type="button" class="ticker-chip mono" data-quick-sym="AAPL">AAPL</button>
+                            <button type="button" class="ticker-chip mono" data-quick-sym="SPY">SPY</button>
+                            <button type="button" class="ticker-chip mono" data-quick-sym="QQQ">QQQ</button>
+                            <button type="button" class="ticker-chip mono" data-quick-sym="TLT">TLT</button>
+                            <button type="button" class="ticker-chip mono" data-quick-sym="GLD">GLD</button>
+                            <button type="button" class="ticker-chip mono" data-quick-sym="BTC-USD">BTC</button>
+                            <button type="button" class="ticker-chip mono" data-quick-sym="^VIX">VIX</button>
+                        </div>
+                        <div class="ticker-results" id="ticker-search-results"></div>
+                    </div>
+                </div>
+
+                <button type="button" id="open-upload-btn" class="btn btn-secondary btn-sm">CSV</button>
+                <button type="button" id="open-runs-btn" class="btn btn-secondary btn-sm">Runs &amp; Alerts</button>
+                <button type="button" id="open-copilot-btn" class="btn btn-primary btn-sm" title="Grounded AI Quant Copilot (Ctrl+J)">Copilot</button>
+                <button type="button" id="export-memo-btn" class="btn btn-ghost btn-sm" title="Export Markdown Research Tear Sheet">Memo .md</button>
+                <button type="button" id="export-report-btn" class="btn btn-ghost btn-sm" title="Download current model snapshot as JSON">JSON</button>
+                <button type="button" id="theme-toggle-btn" class="btn btn-ghost btn-sm" title="Toggle Dark Terminal / Editorial Light Desk">Light</button>
+                <button type="button" id="open-cmd-btn" class="btn btn-ghost btn-sm mono" title="Command Palette (Ctrl+K)">Ctrl+K</button>
+                <div class="status-pill" id="live-status-pill">
+                    <span class="status-dot"></span>
+                    <span id="status-text" class="mono">Connecting...</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Persistent Model Parameter Strip -->
+    <section class="control-ribbon" aria-label="Model parameters">
+        <div class="control-ribbon-inner">
+            <div class="control-group">
+                <span class="control-label">REGIME MODEL</span>
+                <div class="segmented" id="regime-mode-group" role="tablist" aria-label="Regime classification mode">
+                    <button type="button" class="seg-btn active" data-mode="returns_3">3-State</button>
+                    <button type="button" class="seg-btn" data-mode="returns_5">5-State</button>
+                    <button type="button" class="seg-btn" data-mode="volatility_4">Vol &times; Trend</button>
+                    <button type="button" class="seg-btn" data-mode="hmm_3">HMM-3</button>
+                    <button type="button" class="seg-btn" data-mode="hmm_4">HMM-4</button>
+                    <button type="button" class="seg-btn" data-mode="t_hmm_3">t-HMM-3</button>
+                    <button type="button" class="seg-btn" data-mode="t_hmm_4">t-HMM-4</button>
+                </div>
+            </div>
+
+            <div class="control-group threshold-group" id="threshold-control-group">
+                <div class="control-label-row">
+                    <span class="control-label">DAILY THRESHOLD</span>
+                    <span class="mono threshold-readout" id="threshold-readout">&plusmn;0.50%</span>
+                </div>
+                <input
+                    type="range"
+                    id="threshold-slider"
+                    min="0.10"
+                    max="2.00"
+                    step="0.05"
+                    value="0.50"
+                    aria-label="Daily return threshold percentage"
+                />
+            </div>
+
+            <div class="control-group era-group">
+                <span class="control-label">WINDOW / MARKET ERA</span>
+                <div class="era-pills" id="era-pills">
+                    <button type="button" class="era-pill active" data-era="all">All</button>
+                    <button type="button" class="era-pill" data-era="5y">5Y</button>
+                    <button type="button" class="era-pill" data-era="3y">3Y</button>
+                    <button type="button" class="era-pill" data-era="1y">1Y</button>
+                    <button type="button" class="era-pill" data-era="covid">COVID '20</button>
+                    <button type="button" class="era-pill" data-era="bear22">Bear '22</button>
+                    <button type="button" class="era-pill" data-era="rally23">Rally '23+</button>
+                </div>
+            </div>
+
+            <div class="control-group date-range-group">
+                <span class="control-label">CUSTOM DATES</span>
+                <div class="date-inputs">
+                    <input type="date" id="start-date-input" class="date-input mono" aria-label="Start date" />
+                    <span class="date-sep">&rarr;</span>
+                    <input type="date" id="end-date-input" class="date-input mono" aria-label="End date" />
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <main class="workspace">
+        <!-- 6-Card KPI Telemetry Row -->
+        <section class="kpi-grid" aria-label="Key market and Markov metrics">
+            <article class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">LATEST CLOSE</span>
+                    <span class="kpi-meta mono" id="kpi-latest-date">--</span>
+                </div>
+                <div class="kpi-value mono" id="kpi-latest-close">--</div>
+                <div class="kpi-sub mono" id="kpi-latest-delta">--</div>
+            </article>
+
+            <article class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">CURRENT REGIME</span>
+                    <span class="kpi-meta mono" id="kpi-streak-badge">--</span>
+                </div>
+                <div class="kpi-value" id="kpi-current-state">--</div>
+                <div class="kpi-sub" id="kpi-state-share">--</div>
+            </article>
+
+            <article class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">CAGR / ANN. VOL</span>
+                    <span class="kpi-meta mono" id="kpi-sharpe">Sharpe --</span>
+                </div>
+                <div class="kpi-value mono" id="kpi-cagr">--</div>
+                <div class="kpi-sub mono" id="kpi-vol-dd">--</div>
+            </article>
+
+            <article class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">DOMINANT TRANSITION</span>
+                    <span class="kpi-meta mono" id="kpi-dom-prob">--</span>
+                </div>
+                <div class="kpi-value" id="kpi-dom-transition">--</div>
+                <div class="kpi-sub mono" id="kpi-dom-count">--</div>
+            </article>
+
+            <article class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">SPECTRAL MIXING</span>
+                    <span class="kpi-meta mono" id="kpi-spectral-gap">Gap --</span>
+                </div>
+                <div class="kpi-value mono" id="kpi-mixing-steps">--</div>
+                <div class="kpi-sub" id="kpi-mixing-note">Days to 1% of steady state</div>
+            </article>
+
+            <article class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">TRADING DAYS</span>
+                    <span class="kpi-meta mono" id="kpi-20d-vol">20D Vol --</span>
+                </div>
+                <div class="kpi-value mono" id="kpi-num-obs">--</div>
+                <div class="kpi-sub mono" id="kpi-best-worst">--</div>
+            </article>
+        </section>
+
+        <!-- Workspace Navigation Tabs -->
+        <nav class="tab-bar" role="tablist" aria-label="Dashboard sections">
+            <button type="button" class="tab-btn active" data-tab="overview" role="tab" aria-selected="true">
+                <span class="tab-key">1</span> Overview &amp; Regimes
+            </button>
+            <button type="button" class="tab-btn" data-tab="portfolio" role="tab" aria-selected="false">
+                <span class="tab-key">2</span> Portfolio
+            </button>
+            <button type="button" class="tab-btn" data-tab="matrix" role="tab" aria-selected="false">
+                <span class="tab-key">3</span> Matrix &amp; Chain Theory
+            </button>
+            <button type="button" class="tab-btn" data-tab="forecast" role="tab" aria-selected="false">
+                <span class="tab-key">4</span> Forecast &amp; Stress
+            </button>
+            <button type="button" class="tab-btn" data-tab="backtest" role="tab" aria-selected="false">
+                <span class="tab-key">5</span> Backtest Lab
+            </button>
+            <button type="button" class="tab-btn" data-tab="crossmarket" role="tab" aria-selected="false">
+                <span class="tab-key">6</span> Cross-Market
+            </button>
+            <button type="button" class="tab-btn" data-tab="volhedges" role="tab" aria-selected="false">
+                <span class="tab-key">7</span> Vol, Hedges &amp; Paper
+            </button>
+        </nav>
+
+        <!-- TAB 1: OVERVIEW & REGIMES -->
+        <section class="tab-panel active" id="panel-overview" role="tabpanel">
+            <div class="grid-12">
+                <!-- Price + Regime Timeline with Interactive Brushing -->
+                <article class="panel span-8">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Historical Price &amp; Regime Classification</h2>
+                            <p class="panel-subtitle" id="price-chart-subtitle">Drag across chart to brush date range &amp; recompute the entire terminal live</p>
+                        </div>
+                        <div class="panel-actions-inline">
+                            <button type="button" id="reset-brush-btn" class="btn btn-ghost btn-xs hidden">Reset Zoom</button>
+                            <div class="segmented segmented-sm" id="price-view-toggle">
+                                <button type="button" class="seg-btn active" data-view="price">Price &amp; Regimes</button>
+                                <button type="button" class="seg-btn" data-view="drawdown">Drawdown %</button>
+                                <button type="button" class="seg-btn" data-view="volatility">20D Realized Vol</button>
+                                <button type="button" class="seg-btn hidden" id="btn-view-hmm" data-view="hmm_probs">Filtered &amp; Entropy</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="chart-box chart-box-lg brushable-chart" id="price-brush-wrap">
+                        <canvas id="price-history-chart"></canvas>
+                        <div class="brush-selection hidden" id="brush-selection-box"></div>
+                    </div>
+                    <div class="regime-legend" id="regime-legend"></div>
+                </article>
+
+                <!-- Interactive SVG State-Transition Network Graph -->
+                <article class="panel span-4">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">State-Transition Graph</h2>
+                            <p class="panel-subtitle">Node size = stationary &pi;; hover or click a state</p>
+                        </div>
+                        <span class="badge mono" id="graph-selected-badge">All Flows</span>
+                    </div>
+                    <div class="svg-graph-wrap" id="state-graph-container"></div>
+                    <div class="graph-inspector" id="graph-inspector">
+                        Hover any regime node to inspect outgoing transition probabilities and expected streak length.
+                    </div>
+                </article>
+
+                <!-- Per-Regime Empirical Diagnostics Table -->
+                <article class="panel span-8">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Regime Empirical Diagnostics &amp; Streak Duration</h2>
+                            <p class="panel-subtitle">Comparing theoretical Markov sojourn time 1/(1&minus;P<sub>ii</sub>) against observed historical streaks</p>
+                        </div>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="data-table" id="regime-stats-table">
+                            <thead>
+                                <tr>
+                                    <th>Regime</th>
+                                    <th class="num">Days</th>
+                                    <th class="num">Empirical %</th>
+                                    <th class="num">Steady-State &pi;</th>
+                                    <th class="num">P(Stay)</th>
+                                    <th class="num">Theo. Streak</th>
+                                    <th class="num">Actual Avg</th>
+                                    <th class="num">Max Streak</th>
+                                    <th class="num">Mean Daily</th>
+                                    <th class="num">Daily Vol</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </article>
+
+                <!-- Positioning Guidance & Methodology -->
+                <article class="panel span-4">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Regime Playbook &amp; Methodology</h2>
+                            <p class="panel-subtitle" id="playbook-state-label">Contextual research posture</p>
+                        </div>
+                    </div>
+                    <div class="playbook-body">
+                        <ul class="guidance-list" id="overview-recommendations"></ul>
+                        <div class="divider"></div>
+                        <div class="methodology-box" id="methodology-box"></div>
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        <!-- TAB 2: FIRST-CLASS LIVE PORTFOLIO VIEW -->
+        <section class="tab-panel" id="panel-portfolio" role="tabpanel">
+            <div class="grid-12">
+                <!-- Portfolio Command Strip -->
+                <article class="panel span-12 compact-panel">
+                    <div class="pv-command-bar">
+                        <div class="pv-command-group">
+                            <span class="control-label">ACTIVE PORTFOLIO</span>
+                            <div class="inline-form-tight">
+                                <select id="pv-portfolio-select" class="input-field input-sm" style="min-width:210px" aria-label="Select portfolio"></select>
+                                <button type="button" id="pv-new-portfolio-btn" class="btn btn-secondary btn-xs">+ New</button>
+                                <button type="button" id="pv-delete-portfolio-btn" class="btn btn-ghost btn-xs" title="Delete active portfolio">Delete</button>
+                            </div>
+                        </div>
+
+                        <div class="pv-command-group">
+                            <span class="control-label">PRESET TEMPLATES</span>
+                            <div class="era-pills" id="pv-template-pills">
+                                <button type="button" class="era-pill" data-pv-tpl="core_all_weather">All-Weather</button>
+                                <button type="button" class="era-pill" data-pv-tpl="classic_60_40">60/40 Classic</button>
+                                <button type="button" class="era-pill" data-pv-tpl="growth_tilt">Growth Tilt</button>
+                                <button type="button" class="era-pill" data-pv-tpl="defensive_barbell">Defensive Barbell</button>
+                            </div>
+                        </div>
+
+                        <div class="pv-command-group">
+                            <span class="control-label">REGIME TARGET ENGINE</span>
+                            <select id="pv-engine-select" class="input-field input-sm" aria-label="Regime target optimizer">
+                                <option value="regime_risk_parity">Regime Risk Parity</option>
+                                <option value="regime_mean_variance">Regime Mean-Variance</option>
+                                <option value="equal_weight">Regime Equal-Weight</option>
+                            </select>
+                        </div>
+
+                        <div class="pv-command-group">
+                            <span class="control-label">CASH RESERVE ($)</span>
+                            <form id="pv-cash-form" class="inline-form-tight">
+                                <input type="number" id="pv-cash-input" class="input-field input-sm mono" min="0" step="100" style="width:110px" aria-label="Cash balance" />
+                                <button type="submit" class="btn btn-secondary btn-xs">Set</button>
+                            </form>
+                        </div>
+                    </div>
+                </article>
+
+                <!-- 6-Card Portfolio Valuation, Risk & Regime Outlook KPI Strip -->
+                <div class="span-12 kpi-grid" aria-label="Portfolio valuation and risk telemetry">
+                    <article class="kpi-card">
+                        <div class="kpi-head">
+                            <span class="kpi-label">TOTAL NAV</span>
+                            <span class="kpi-meta mono" id="pv-kpi-asof">--</span>
+                        </div>
+                        <div class="kpi-value mono" id="pv-kpi-nav">--</div>
+                        <div class="kpi-sub mono" id="pv-kpi-cash-sub">--</div>
+                    </article>
+
+                    <article class="kpi-card">
+                        <div class="kpi-head">
+                            <span class="kpi-label">DAY P&amp;L</span>
+                            <span class="kpi-meta mono">1D Mark</span>
+                        </div>
+                        <div class="kpi-value mono" id="pv-kpi-day-pnl">--</div>
+                        <div class="kpi-sub mono" id="pv-kpi-day-sub">--</div>
+                    </article>
+
+                    <article class="kpi-card">
+                        <div class="kpi-head">
+                            <span class="kpi-label">UNREALIZED P&amp;L</span>
+                            <span class="kpi-meta mono" id="pv-kpi-unrl-pct">--</span>
+                        </div>
+                        <div class="kpi-value mono" id="pv-kpi-unrl-pnl">--</div>
+                        <div class="kpi-sub mono" id="pv-kpi-unrl-sub">--</div>
+                    </article>
+
+                    <article class="kpi-card">
+                        <div class="kpi-head">
+                            <span class="kpi-label">SHARPE / ANN. VOL</span>
+                            <span class="kpi-meta mono" id="pv-kpi-beta">&beta; --</span>
+                        </div>
+                        <div class="kpi-value mono" id="pv-kpi-sharpe">--</div>
+                        <div class="kpi-sub mono" id="pv-kpi-vol-sub">--</div>
+                    </article>
+
+                    <article class="kpi-card">
+                        <div class="kpi-head">
+                            <span class="kpi-label">21D 95% VaR</span>
+                            <span class="kpi-meta mono" id="pv-kpi-dd-badge">Max DD --</span>
+                        </div>
+                        <div class="kpi-value mono neg" id="pv-kpi-var">--</div>
+                        <div class="kpi-sub mono" id="pv-kpi-var-sub">--</div>
+                    </article>
+
+                    <article class="kpi-card">
+                        <div class="kpi-head">
+                            <span class="kpi-label">REGIME OUTLOOK</span>
+                            <span class="kpi-meta mono" id="pv-kpi-div-badge">Div --</span>
+                        </div>
+                        <div class="kpi-value" id="pv-kpi-regime">--</div>
+                        <div class="kpi-sub mono" id="pv-kpi-regime-sub">--</div>
+                    </article>
+                </div>
+
+                <!-- Portfolio Equity Curve vs Benchmark -->
+                <article class="panel span-8">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Portfolio Performance vs. Benchmark</h2>
+                            <p class="panel-subtitle" id="pv-equity-subtitle">Mark-to-market holdings trajectory vs S&amp;P 500</p>
+                        </div>
+                        <div class="segmented segmented-sm" id="pv-equity-view-toggle">
+                            <button type="button" class="seg-btn active" data-pveq="equity">Growth of NAV</button>
+                            <button type="button" class="seg-btn" data-pveq="drawdown">Drawdown %</button>
+                            <button type="button" class="seg-btn" data-pveq="alpha">Relative Alpha</button>
+                        </div>
+                    </div>
+                    <div class="chart-box chart-box-lg">
+                        <canvas id="pv-equity-chart"></canvas>
+                    </div>
+                </article>
+
+                <!-- Allocation & Risk Contribution Donut + Drift Bars -->
+                <article class="panel span-4">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Allocation &amp; Risk Budget</h2>
+                            <p class="panel-subtitle">Actual weight vs. regime target (tick mark)</p>
+                        </div>
+                        <div class="segmented segmented-sm" id="pv-alloc-view-toggle">
+                            <button type="button" class="seg-btn active" data-pvalloc="weight">Weight</button>
+                            <button type="button" class="seg-btn" data-pvalloc="risk">Risk %</button>
+                            <button type="button" class="seg-btn" data-pvalloc="class">Sleeve</button>
+                        </div>
+                    </div>
+                    <div class="pv-donut-wrap">
+                        <canvas id="pv-allocation-donut"></canvas>
+                        <div class="pv-donut-center" id="pv-donut-center"></div>
+                    </div>
+                    <div id="pv-drift-bars" class="pv-drift-list"></div>
+                </article>
+
+                <!-- Live Holdings & P&L Ledger + Inline Position Editor -->
+                <article class="panel span-12">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Holdings &amp; Component Risk Ledger</h2>
+                            <p class="panel-subtitle">Live mark-to-market positions, cost basis, regime drift, and covariance risk contribution</p>
+                        </div>
+                    </div>
+
+                    <form id="pv-position-form" class="pv-position-form">
+                        <div class="field">
+                            <div class="control-label-row">
+                                <label for="pv-pos-dataset">Asset / Series</label>
+                                <button type="button" id="pv-lookup-ticker-btn" class="btn-link-xs mono">+ Lookup New Ticker</button>
+                            </div>
+                            <select id="pv-pos-dataset" class="input-field input-sm"></select>
+                        </div>
+                        <div class="field">
+                            <label for="pv-pos-shares">Shares / Units</label>
+                            <input type="number" id="pv-pos-shares" class="input-field input-sm mono" min="0.0001" step="any" placeholder="e.g. 10" required />
+                        </div>
+                        <div class="field">
+                            <label for="pv-pos-cost">Avg Cost ($)</label>
+                            <input type="number" id="pv-pos-cost" class="input-field input-sm mono" min="0.01" step="any" placeholder="Auto latest" />
+                        </div>
+                        <div class="field">
+                            <label for="pv-pos-class">Sleeve / Class</label>
+                            <select id="pv-pos-class" class="input-field input-sm">
+                                <option value="">Auto-Detect</option>
+                                <option value="US Equities">US Equities</option>
+                                <option value="Growth Equities">Growth Equities</option>
+                                <option value="Fixed Income">Fixed Income</option>
+                                <option value="Commodities">Commodities</option>
+                                <option value="Digital Assets">Digital Assets</option>
+                                <option value="Alternatives">Alternatives</option>
+                            </select>
+                        </div>
+                        <div class="field" style="justify-content:flex-end">
+                            <button type="submit" id="pv-save-pos-btn" class="btn btn-primary btn-sm">Add / Update Position</button>
+                        </div>
+                    </form>
+
+                    <div class="table-scroll">
+                        <table class="data-table" id="pv-holdings-table">
+                            <thead>
+                                <tr>
+                                    <th>Asset / Sleeve</th>
+                                    <th class="num">Shares</th>
+                                    <th class="num">Avg Cost</th>
+                                    <th class="num">Last Price</th>
+                                    <th class="num">Market Value</th>
+                                    <th class="num">Weight</th>
+                                    <th class="num">Target (Drift)</th>
+                                    <th class="num">Risk %</th>
+                                    <th class="num">Day P&amp;L</th>
+                                    <th class="num">Unrealized P&amp;L</th>
+                                    <th class="num">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </article>
+
+                <!-- Regime-Conditioned Portfolio Stress & Attribution -->
+                <article class="panel span-7">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Portfolio Behavior by Active Market Regime</h2>
+                            <p class="panel-subtitle">Empirical return, volatility &amp; 21D expectation of YOUR holdings conditioned on the active Markov / HMM model</p>
+                        </div>
+                    </div>
+                    <div class="chart-box chart-box-sm" style="margin-bottom:12px">
+                        <canvas id="pv-regime-stress-chart"></canvas>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="data-table" id="pv-regime-stress-table">
+                            <thead>
+                                <tr>
+                                    <th>Regime</th>
+                                    <th class="num">Days</th>
+                                    <th class="num">Ann. Return</th>
+                                    <th class="num">Ann. Vol</th>
+                                    <th class="num">Win Rate</th>
+                                    <th class="num">Worst Day</th>
+                                    <th class="num">Exp. 21D</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </article>
+
+                <!-- One-Click Regime Rebalance Ticket & Trade Blotter -->
+                <article class="panel span-5">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Regime Rebalance Ticket &amp; Blotter</h2>
+                            <p class="panel-subtitle mono" id="pv-rebalance-meta">--</p>
+                        </div>
+                        <button type="button" id="pv-exec-rebalance-btn" class="btn btn-primary btn-xs">Execute Rebalance</button>
+                    </div>
+                    <div class="control-label">RECOMMENDED ORDERS</div>
+                    <div id="pv-rebalance-orders" class="record-list" style="max-height:190px"></div>
+                    <div class="divider" style="margin:12px 0"></div>
+                    <div class="control-label">RECENT TRANSACTION BLOTTER (SQLITE)</div>
+                    <div id="pv-blotter-list" class="record-list" style="max-height:190px"></div>
+                </article>
+            </div>
+        </section>
+
+        <!-- TAB 3: MATRIX & CHAIN THEORY -->
+        <section class="tab-panel" id="panel-matrix" role="tabpanel">
+            <div class="grid-12">
+                <!-- Multi-Mode Transition Matrix Heatmap -->
+                <article class="panel span-7">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Interactive Transition Matrix (with 95% Bootstrap CIs)</h2>
+                            <p class="panel-subtitle">Row = state at t, Column = state at t+1. Switch metrics to inspect persistence vs. equilibrium.</p>
+                        </div>
+                        <div class="segmented segmented-sm" id="matrix-mode-toggle">
+                            <button type="button" class="seg-btn active" data-mmode="prob">Probabilities</button>
+                            <button type="button" class="seg-btn" data-mmode="counts">Counts</button>
+                            <button type="button" class="seg-btn" data-mmode="delta">&Delta; vs &pi;</button>
+                            <button type="button" class="seg-btn" data-mmode="ret">Next-Day Ret</button>
+                        </div>
+                    </div>
+                    <div id="matrix-heatmap-container" class="matrix-wrap"></div>
+                    <div class="matrix-footnote mono" id="matrix-footnote"></div>
+                </article>
+
+                <!-- Mean First-Passage Time (MFPT) Matrix -->
+                <article class="panel span-5">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Mean First-Passage Time (Trading Days)</h2>
+                            <p class="panel-subtitle">Expected trading days from row state i until first hitting column state j (diagonal = recurrence 1/&pi;<sub>i</sub>)</p>
+                        </div>
+                    </div>
+                    <div id="mfpt-table-container" class="matrix-wrap"></div>
+                </article>
+
+                <!-- Stationary vs Empirical Bar Chart -->
+                <article class="panel span-5">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Per-Regime Mean Return &amp; Volatility</h2>
+                            <p class="panel-subtitle">Daily average return vs. daily standard deviation (%) by regime</p>
+                        </div>
+                    </div>
+                    <div class="chart-box chart-box-md">
+                        <canvas id="regime-profile-chart"></canvas>
+                    </div>
+                </article>
+
+                <!-- 2nd-Order Markov Memory Explorer -->
+                <article class="panel span-7">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">2nd-Order Memory Test: P(S<sub>t</sub> | S<sub>t&minus;2</sub>, S<sub>t&minus;1</sub>)</h2>
+                            <p class="panel-subtitle">Tests whether 2-day streaks significantly deviate from 1st-order Markov memorylessness (sorted by TV divergence)</p>
+                        </div>
+                        <span class="badge mono" id="second-order-divergence">Avg TV Shift --</span>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="data-table" id="second-order-table">
+                            <thead></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </article>
+
+                <!-- Chapman-Kolmogorov & AIC/BIC Model Fit -->
+                <article class="panel span-5">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Chapman&ndash;Kolmogorov &amp; Model Fit (AIC / BIC)</h2>
+                            <p class="panel-subtitle">Formal goodness-of-fit comparing P<sup>k</sup> vs. empirical k-step transitions</p>
+                        </div>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="data-table" id="ck-test-table">
+                            <thead>
+                                <tr>
+                                    <th>Horizon</th>
+                                    <th class="num">L1 Div.</th>
+                                    <th class="num">&chi;&sup2; Stat</th>
+                                    <th class="num">p-Value</th>
+                                    <th>Markov Fit</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <div class="divider" style="margin: 12px 0;"></div>
+                    <div class="table-scroll">
+                        <table class="data-table" id="model-comp-table">
+                            <thead>
+                                <tr>
+                                    <th>Model</th>
+                                    <th class="num">Params</th>
+                                    <th class="num">Log-Lik</th>
+                                    <th class="num">AIC</th>
+                                    <th class="num">BIC</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </article>
+
+                <!-- Rolling 252D Persistence & Spectral Gap -->
+                <article class="panel span-7">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Rolling 252D Regime Persistence &amp; Spectral Gap</h2>
+                            <p class="panel-subtitle">Tracks structural regime stickiness (mean diagonal P<sub>ii</sub>) and mixing speed over time</p>
+                        </div>
+                        <span class="badge mono" id="rolling-window-badge">252d Window</span>
+                    </div>
+                    <div class="chart-box chart-box-md">
+                        <canvas id="rolling-persistence-chart"></canvas>
+                    </div>
+                </article>
+
+                <!-- Phase 6: HSMM Age-Dependent Exit Hazard & BOCPD Structural Breaks -->
+                <article class="panel span-7">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">HSMM Exit Hazard Curves &amp; BOCPD Structural Breaks</h2>
+                            <p class="panel-subtitle">Semi-Markov age-dependent exit hazard h<sub>k</sub>(d) paired with causal Adams&ndash;MacKay changepoint detection</p>
+                        </div>
+                        <span class="badge mono" id="bocpd-status-badge">Run --d</span>
+                    </div>
+                    <div class="chart-box chart-box-md">
+                        <canvas id="hsmm-hazard-chart"></canvas>
+                    </div>
+                    <div class="control-label" style="margin-top:10px">RECENT BOCPD STRUCTURAL BREAKS</div>
+                    <div id="bocpd-breakpoints-list" class="record-list"></div>
+                </article>
+
+                <!-- Phase 8: Live Model-Drift & Calibration Monitor -->
+                <article class="panel span-5">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Model-Drift &amp; Calibration Monitor</h2>
+                            <p class="panel-subtitle">Out-of-sample Brier Score, reliability curve &amp; 63D Population Stability Index (PSI)</p>
+                        </div>
+                        <span class="badge mono" id="drift-health-badge">--</span>
+                    </div>
+                    <div class="form-row-2" style="margin-bottom:10px">
+                        <div class="mini-kpi">
+                            <span class="mini-label">OOS BRIER SCORE</span>
+                            <span class="mini-val mono" id="drift-brier">--</span>
+                            <span class="mini-sub mono" id="drift-bss">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">RETURN / VOL PSI</span>
+                            <span class="mini-val mono"><span id="drift-ret-psi">--</span> / <span id="drift-vol-psi">--</span></span>
+                            <span class="mini-sub">&lt;0.18 healthy · &ge;0.35 drift</span>
+                        </div>
+                    </div>
+                    <div class="chart-box chart-box-sm">
+                        <canvas id="drift-calibration-chart"></canvas>
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        <!-- TAB 3: FORECAST, MONTE CARLO & SHOCK STRESS -->
+        <section class="tab-panel" id="panel-forecast" role="tabpanel">
+            <div class="grid-12">
+                <!-- Forecast Control Bar -->
+                <article class="panel span-12 compact-panel">
+                    <form id="forecast-form" class="inline-form">
+                        <div class="field">
+                            <label for="forecast-state-select">Starting Regime</label>
+                            <select id="forecast-state-select" class="input-field"></select>
+                        </div>
+                        <div class="field">
+                            <label for="forecast-steps-input">Markov Step Horizon</label>
+                            <input type="number" id="forecast-steps-input" class="input-field mono" min="1" max="60" value="10" />
+                        </div>
+                        <div class="field">
+                            <label for="mc-horizon-input">Monte Carlo Days</label>
+                            <input type="number" id="mc-horizon-input" class="input-field mono" min="5" max="126" value="30" />
+                        </div>
+                        <div class="field">
+                            <label for="mc-paths-select">Simulated Paths</label>
+                            <select id="mc-paths-select" class="input-field mono">
+                                <option value="250">250 paths</option>
+                                <option value="500" selected>500 paths</option>
+                                <option value="1000">1,000 paths</option>
+                                <option value="2000">2,000 paths</option>
+                            </select>
+                        </div>
+                        <div class="field field-actions">
+                            <button type="submit" id="run-forecast-btn" class="btn btn-primary">Run Forecast &amp; Monte Carlo</button>
+                            <button type="button" id="resimulate-path-btn" class="btn btn-secondary">New Sample Path</button>
+                        </div>
+                    </form>
+                </article>
+
+                <!-- Multi-Step Probability Convergence Trajectory -->
+                <article class="panel span-7">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">N-Step Probability Convergence to Steady State</h2>
+                            <p class="panel-subtitle">Evolution of P(S<sub>t+k</sub> | S<sub>t</sub>) over k trading days; dashed lines show stationary &pi;</p>
+                        </div>
+                        <span class="badge mono" id="forecast-step-badge">t + 10</span>
+                    </div>
+                    <div class="chart-box chart-box-md">
+                        <canvas id="convergence-chart"></canvas>
+                    </div>
+                </article>
+
+                <!-- Target-Step Distribution & Simulated Path Ribbon -->
+                <article class="panel span-5">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Target-Step Odds &amp; Stochastic Path</h2>
+                            <p class="panel-subtitle" id="target-step-subtitle">Probability breakdown at chosen horizon</p>
+                        </div>
+                    </div>
+                    <div id="step-prob-bars" class="prob-bars"></div>
+                    <div class="divider"></div>
+                    <div class="sim-path-header">
+                        <span class="control-label">SIMULATED REGIME SEQUENCE</span>
+                        <span class="mono muted-sm" id="sim-path-meta"></span>
+                    </div>
+                    <div id="sim-path-ribbon" class="path-ribbon"></div>
+                </article>
+
+                <!-- Monte Carlo Risk Telemetry Row -->
+                <div class="span-12 mc-kpi-strip" id="mc-kpi-strip">
+                    <div class="mini-kpi">
+                        <span class="mini-label">MEDIAN TERMINAL</span>
+                        <span class="mini-val mono" id="mc-median-price">--</span>
+                        <span class="mini-sub mono" id="mc-median-ret">--</span>
+                    </div>
+                    <div class="mini-kpi">
+                        <span class="mini-label">PROB. OF PROFIT</span>
+                        <span class="mini-val mono" id="mc-prob-pos">--</span>
+                        <span class="mini-sub mono" id="mc-exp-ret">--</span>
+                    </div>
+                    <div class="mini-kpi">
+                        <span class="mini-label">P10 &mdash; P90 RANGE</span>
+                        <span class="mini-val mono" id="mc-p10-p90">--</span>
+                        <span class="mini-sub">80% confidence interval</span>
+                    </div>
+                    <div class="mini-kpi">
+                        <span class="mini-label">95% VaR / CVaR</span>
+                        <span class="mini-val mono neg" id="mc-var-cvar">--</span>
+                        <span class="mini-sub">5th percentile tail loss</span>
+                    </div>
+                    <div class="mini-kpi">
+                        <span class="mini-label">MEDIAN MAX DD</span>
+                        <span class="mini-val mono neg" id="mc-med-dd">--</span>
+                        <span class="mini-sub">Typical intra-horizon trough</span>
+                    </div>
+                </div>
+
+                <!-- Monte Carlo Fan Chart -->
+                <article class="panel span-8">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Regime-Conditioned Monte Carlo Price Fan</h2>
+                            <p class="panel-subtitle">Bootstrapped from empirical regime return pools (P5&ndash;P95, P10&ndash;P90, P25&ndash;P75 bands + sample paths)</p>
+                        </div>
+                    </div>
+                    <div class="chart-box chart-box-lg">
+                        <canvas id="montecarlo-fan-chart"></canvas>
+                    </div>
+                </article>
+
+                <!-- Terminal Return Distribution Histogram -->
+                <article class="panel span-4">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Terminal Return Distribution</h2>
+                            <p class="panel-subtitle">Simulated % return histogram at horizon end</p>
+                        </div>
+                    </div>
+                    <div class="chart-box chart-box-lg">
+                        <canvas id="montecarlo-hist-chart"></canvas>
+                    </div>
+                </article>
+
+                <!-- Phase 3: Scenario Shock Stress Injection -->
+                <article class="panel span-12">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Scenario Shock Stress Tester (Forced Stress Injection)</h2>
+                            <p class="panel-subtitle">Pins the first K trading days to a forced stress regime before releasing paths to Markov transitions</p>
+                        </div>
+                        <form id="shock-form" class="inline-form-tight">
+                            <select id="shock-state-select" class="input-field input-sm" aria-label="Shock regime"></select>
+                            <input type="number" id="shock-days-input" class="input-field input-sm mono" min="1" max="30" value="10" style="width:74px" title="Forced shock days" />
+                            <span class="muted-sm">days</span>
+                            <button type="submit" id="run-shock-btn" class="btn btn-secondary btn-sm">Run Shock Stress</button>
+                        </form>
+                    </div>
+                    <div id="shock-impact-summary" class="impact-strip"></div>
+                    <div class="chart-box chart-box-md">
+                        <canvas id="shock-overlay-chart"></canvas>
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        <!-- TAB 4: BACKTEST, PORTFOLIO & OVERFIT LAB -->
+        <section class="tab-panel" id="panel-backtest" role="tabpanel">
+            <div class="subtab-bar">
+                <div class="segmented" id="bt-submode-toggle">
+                    <button type="button" class="seg-btn active" data-btmode="single">Single-Asset Timing</button>
+                    <button type="button" class="seg-btn" data-btmode="portfolio">Multi-Asset Portfolio</button>
+                    <button type="button" class="seg-btn" data-btmode="robustness">Robustness &amp; Overfit</button>
+                    <button type="button" class="seg-btn" data-btmode="execution">Microstructure &amp; Tax</button>
+                    <button type="button" class="seg-btn" data-btmode="factors">5-Factor Attribution</button>
+                </div>
+                <div class="inline-form-tight">
+                    <button type="button" id="mint-lineage-btn" class="btn btn-secondary btn-sm">Mint SHA-256 Lineage</button>
+                    <button type="button" id="quick-save-run-btn" class="btn btn-secondary btn-sm">Save Current Run</button>
+                </div>
+            </div>
+
+            <!-- Submode A: Single-Asset Walk-Forward Timing -->
+            <div class="bt-subpanel active" id="bt-panel-single">
+                <div class="grid-12">
+                    <article class="panel span-4">
+                        <div class="panel-header">
+                            <div>
+                                <h2 class="panel-title">Walk-Forward Strategy Builder</h2>
+                                <p class="panel-subtitle">Strict out-of-sample simulation with expanding window refits (zero look-ahead)</p>
+                            </div>
+                        </div>
+                        <form id="backtest-form" class="stack-form">
+                            <div class="field">
+                                <label for="bt-strategy-type">Allocation Engine</label>
+                                <select id="bt-strategy-type" class="input-field">
+                                    <option value="signal_map">Regime Allocation Map (Custom Weights)</option>
+                                    <option value="prob_weighted">Markov Expected-Return Signal (Dynamic)</option>
+                                </select>
+                            </div>
+
+                            <div id="bt-weights-container" class="weights-box">
+                                <div class="control-label">TARGET EQUITY EXPOSURE BY REGIME</div>
+                                <div id="bt-weight-sliders"></div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="field">
+                                    <label for="bt-train-ratio">Initial Train Split</label>
+                                    <select id="bt-train-ratio" class="input-field mono">
+                                        <option value="0.4">40% Train / 60% OOS</option>
+                                        <option value="0.5">50% Train / 50% OOS</option>
+                                        <option value="0.6" selected>60% Train / 40% OOS</option>
+                                        <option value="0.7">70% Train / 30% OOS</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="bt-refit-window">Refit Cadence</label>
+                                    <select id="bt-refit-window" class="input-field mono">
+                                        <option value="21">Monthly (21d)</option>
+                                        <option value="63" selected>Quarterly (63d)</option>
+                                        <option value="126">Semi-Annual (126d)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="field">
+                                    <label for="bt-cost-bps">Trading Cost (bps)</label>
+                                    <input type="number" id="bt-cost-bps" class="input-field mono" min="0" max="50" step="1" value="5" />
+                                </div>
+                                <div class="field">
+                                    <label for="bt-cash-rate">Cash Yield (% Ann.)</label>
+                                    <input type="number" id="bt-cash-rate" class="input-field mono" min="0" max="10" step="0.25" value="4.0" />
+                                </div>
+                            </div>
+
+                            <button type="submit" id="run-backtest-btn" class="btn btn-primary btn-full">
+                                Run Walk-Forward Backtest
+                            </button>
+                        </form>
+                    </article>
+
+                    <div class="span-8 stack-col">
+                        <article class="panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h2 class="panel-title">Out-of-Sample Equity Curve ($10,000 Initial)</h2>
+                                    <p class="panel-subtitle" id="bt-oos-window-label">Markov Strategy vs. Buy &amp; Hold Benchmark</p>
+                                </div>
+                                <span class="badge mono" id="bt-exposure-badge">Avg Exposure --</span>
+                            </div>
+                            <div class="chart-box chart-box-md">
+                                <canvas id="backtest-equity-chart"></canvas>
+                            </div>
+                        </article>
+
+                        <article class="panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h2 class="panel-title">Underwater Drawdown Comparison (%)</h2>
+                                    <p class="panel-subtitle">Peak-to-trough capital preservation during out-of-sample stress regimes</p>
+                                </div>
+                            </div>
+                            <div class="chart-box chart-box-sm">
+                                <canvas id="backtest-dd-chart"></canvas>
+                            </div>
+                        </article>
+
+                        <article class="panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h2 class="panel-title">Institutional Performance Scorecard</h2>
+                                    <p class="panel-subtitle">Net of transaction costs; cash balance earns configured T-bill yield</p>
+                                </div>
+                            </div>
+                            <div class="table-scroll">
+                                <table class="data-table" id="backtest-scorecard-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Metric</th>
+                                            <th class="num">Markov Strategy</th>
+                                            <th class="num">Buy &amp; Hold</th>
+                                            <th class="num">Delta (Strat &minus; B&amp;H)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+                        </article>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Submode B: Phase 3 Multi-Asset Regime Portfolio -->
+            <div class="bt-subpanel" id="bt-panel-portfolio">
+                <div class="grid-12">
+                    <article class="panel span-4">
+                        <div class="panel-header">
+                            <div>
+                                <h2 class="panel-title">Multi-Asset Portfolio Engine</h2>
+                                <p class="panel-subtitle">Expanding-window regime allocation across equities, Treasuries, gold &amp; cash</p>
+                            </div>
+                        </div>
+                        <form id="portfolio-form" class="stack-form">
+                            <div class="field">
+                                <label for="port-engine-select">Allocation Optimizer</label>
+                                <select id="port-engine-select" class="input-field">
+                                    <option value="regime_risk_parity" selected>Regime Risk Parity (Inverse Vol)</option>
+                                    <option value="regime_mean_variance">Regime Shrinkage Mean-Variance</option>
+                                    <option value="regime_weights">Regime Equal-Risk Ramp</option>
+                                </select>
+                            </div>
+                            <div class="field">
+                                <label>Basket Assets (min 2)</label>
+                                <div id="port-asset-checklist" class="asset-checklist"></div>
+                            </div>
+                            <div class="form-row-2">
+                                <div class="field">
+                                    <label for="port-vol-target">Vol Target (% Ann., optional)</label>
+                                    <input type="number" id="port-vol-target" class="input-field mono" min="0" max="40" step="1" value="12" placeholder="Off" />
+                                </div>
+                                <div class="field">
+                                    <label for="port-cost-bps">Cost (bps)</label>
+                                    <input type="number" id="port-cost-bps" class="input-field mono" min="0" max="50" step="1" value="5" />
+                                </div>
+                            </div>
+                            <button type="submit" id="run-portfolio-btn" class="btn btn-primary btn-full">Run Multi-Asset Portfolio</button>
+                        </form>
+                    </article>
+
+                    <div class="span-8 stack-col">
+                        <article class="panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h2 class="panel-title">Portfolio Equity vs. Equal-Weight &amp; 60/40</h2>
+                                    <p class="panel-subtitle" id="port-oos-label">Strict expanding out-of-sample simulation</p>
+                                </div>
+                            </div>
+                            <div class="chart-box chart-box-md">
+                                <canvas id="portfolio-equity-chart"></canvas>
+                            </div>
+                        </article>
+
+                        <article class="panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h2 class="panel-title">Dynamic Historical Allocation Weights (%)</h2>
+                                    <p class="panel-subtitle">Stacked time-varying portfolio composition including Cash ballast</p>
+                                </div>
+                            </div>
+                            <div class="chart-box chart-box-sm">
+                                <canvas id="portfolio-weights-chart"></canvas>
+                            </div>
+                        </article>
+
+                        <article class="panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h2 class="panel-title">Multi-Asset Scorecard</h2>
+                                </div>
+                            </div>
+                            <div class="table-scroll">
+                                <table class="data-table" id="portfolio-scorecard-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Metric</th>
+                                            <th class="num">Regime Portfolio</th>
+                                            <th class="num">Equal-Weight</th>
+                                            <th class="num">60/40 Benchmark</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+                        </article>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Submode C: Phase 3 Robustness & Overfitting Audit -->
+            <div class="bt-subpanel" id="bt-panel-robustness">
+                <div class="grid-12">
+                    <article class="panel span-7">
+                        <div class="panel-header">
+                            <div>
+                                <h2 class="panel-title">2D Parameter Sensitivity Surface (OOS Sharpe &amp; Max DD)</h2>
+                                <p class="panel-subtitle">Threshold &times; Refit Cadence grid: broad green plateaus indicate durable alpha vs. isolated spikes</p>
+                            </div>
+                            <button type="button" id="run-robustness-btn" class="btn btn-primary btn-sm">Run Audit</button>
+                        </div>
+                        <div id="robustness-heatmap-container" class="matrix-wrap"></div>
+                    </article>
+
+                    <article class="panel span-5">
+                        <div class="panel-header">
+                            <div>
+                                <h2 class="panel-title">Overfitting &amp; Permutation Significance</h2>
+                                <p class="panel-subtitle">Block-permutation timing p-value &amp; Bailey&ndash;L&oacute;pez de Prado Deflated Sharpe Ratio</p>
+                            </div>
+                            <span class="badge mono" id="rob-verdict">--</span>
+                        </div>
+                        <div class="form-row-2" style="margin-bottom: 14px;">
+                            <div class="mini-kpi">
+                                <span class="mini-label">PERMUTATION p-VALUE</span>
+                                <span class="mini-val mono" id="rob-pvalue">--</span>
+                                <span class="mini-sub">Target &lt; 0.05</span>
+                            </div>
+                            <div class="mini-kpi">
+                                <span class="mini-label">DEFLATED SHARPE (DSR)</span>
+                                <span class="mini-val mono" id="rob-dsr">--</span>
+                                <span class="mini-sub">Adjusted for multiple trials</span>
+                            </div>
+                        </div>
+                        <div class="methodology-box" id="rob-detail">
+                            Click <strong>Run Audit</strong> to sweep 20 parameter combinations and run 250 random-timing block permutations.
+                        </div>
+                    </article>
+                </div>
+            </div>
+
+            <!-- Submode D: Phase 8 Execution Microstructure & FIFO/HIFO Tax-Lot Ledger -->
+            <div class="bt-subpanel" id="bt-panel-execution">
+                <div class="grid-12">
+                    <article class="panel span-4">
+                        <div class="panel-header">
+                            <div>
+                                <h2 class="panel-title">Execution &amp; Tax-Lot Config</h2>
+                                <p class="panel-subtitle">Stress-widened spreads, square-root market impact &amp; exact FIFO/HIFO capital-gains accounting</p>
+                            </div>
+                        </div>
+                        <form id="execution-form" class="stack-form">
+                            <div class="form-row-2">
+                                <div class="field">
+                                    <label for="exec-capital">Capital ($)</label>
+                                    <input type="number" id="exec-capital" class="input-field mono" value="100000" step="10000" />
+                                </div>
+                                <div class="field">
+                                    <label for="exec-tax-method">Tax-Lot Method</label>
+                                    <select id="exec-tax-method" class="input-field mono">
+                                        <option value="fifo">FIFO</option>
+                                        <option value="hifo">HIFO (Tax-Optimized)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="form-row-2">
+                                <div class="field">
+                                    <label for="exec-spread">Base Spread (bps)</label>
+                                    <input type="number" id="exec-spread" class="input-field mono" value="2" step="0.5" />
+                                </div>
+                                <div class="field">
+                                    <label for="exec-stress-mult">Crisis Spread Mult</label>
+                                    <input type="number" id="exec-stress-mult" class="input-field mono" value="3" step="0.5" />
+                                </div>
+                            </div>
+                            <button type="submit" id="run-exec-btn" class="btn btn-primary btn-full">Run Microstructure Simulation</button>
+                        </form>
+                    </article>
+
+                    <div class="span-8 stack-col">
+                        <article class="panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h2 class="panel-title">Net-of-Slippage &amp; After-Tax Equity Curve</h2>
+                                    <p class="panel-subtitle">Includes stress liquidity drag, dividend reinvestment, and short/long-term tax lots</p>
+                                </div>
+                                <span class="badge mono" id="exec-reconciled-badge">Reconciled</span>
+                            </div>
+                            <div class="chart-box chart-box-md">
+                                <canvas id="execution-equity-chart"></canvas>
+                            </div>
+                        </article>
+                        <article class="panel">
+                            <div class="panel-header">
+                                <div><h2 class="panel-title">Tax-Lot &amp; Microstructure Ledger</h2></div>
+                            </div>
+                            <div class="table-scroll">
+                                <table class="data-table" id="exec-ledger-table">
+                                    <thead><tr><th>Ledger Account</th><th class="num">Amount</th><th>Breakdown</th></tr></thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+                        </article>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Submode E: Phase 9 Regime-Conditioned 5-Factor Attribution -->
+            <div class="bt-subpanel" id="bt-panel-factors">
+                <div class="grid-12">
+                    <article class="panel span-12">
+                        <div class="panel-header">
+                            <div>
+                                <h2 class="panel-title">Regime-Conditioned 5-Factor OLS Attribution (MKT / SMB / HML / MOM / QUAL)</h2>
+                                <p class="panel-subtitle">Exact decomposition of strategy excess return by factor exposure inside each regime</p>
+                            </div>
+                            <span class="badge mono" id="factor-summary-badge">--</span>
+                        </div>
+                        <div class="table-scroll">
+                            <table class="data-table" id="factor-attribution-table">
+                                <thead>
+                                    <tr>
+                                        <th>Regime Scope</th>
+                                        <th class="num">Days</th>
+                                        <th class="num">Ann. Alpha</th>
+                                        <th class="num">R&sup2;</th>
+                                        <th class="num">&beta; MKT</th>
+                                        <th class="num">&beta; SMB</th>
+                                        <th class="num">&beta; HML</th>
+                                        <th class="num">&beta; MOM</th>
+                                        <th class="num">&beta; QUAL</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </article>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 5: PHASE 2 CROSS-MARKET & MACRO INTELLIGENCE -->
+        <section class="tab-panel" id="panel-crossmarket" role="tabpanel">
+            <div class="grid-12">
+                <article class="panel span-12 compact-panel">
+                    <div class="inline-form">
+                        <div class="field" style="flex:1">
+                            <label>Cross-Market Asset Basket (Overlap Aligned)</label>
+                            <div id="cm-asset-checklist" class="asset-checklist inline-checklist"></div>
+                        </div>
+                        <div class="field">
+                            <label for="cm-macro-select">Exogenous Macro Driver</label>
+                            <select id="cm-macro-select" class="input-field"></select>
+                        </div>
+                        <div class="field">
+                            <button type="button" id="run-crossmarket-btn" class="btn btn-primary">Recompute Cross-Market</button>
+                        </div>
+                    </div>
+                </article>
+
+                <article class="panel span-4">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Bull Regime Correlations</h2>
+                            <p class="panel-subtitle" id="cm-bull-label">Calm / positive regime</p>
+                        </div>
+                    </div>
+                    <div id="cm-corr-bull" class="matrix-wrap"></div>
+                </article>
+
+                <article class="panel span-4">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Bear / Stress Correlations</h2>
+                            <p class="panel-subtitle" id="cm-bear-label">Downside / stress regime</p>
+                        </div>
+                    </div>
+                    <div id="cm-corr-bear" class="matrix-wrap"></div>
+                </article>
+
+                <article class="panel span-4">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Correlation Shift (&Delta;&rho; = Bear &minus; Bull)</h2>
+                            <p class="panel-subtitle">Highlights diversification breakdown vs. flight-to-safety hedges</p>
+                        </div>
+                    </div>
+                    <div id="cm-corr-delta" class="matrix-wrap"></div>
+                </article>
+
+                <article class="panel span-6">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Lead&ndash;Lag Cross-Markov Predictive Lift</h2>
+                            <p class="panel-subtitle">Mutual information (millibits) &amp; peak conditional shift predicting active series</p>
+                        </div>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="data-table" id="cm-leadlag-table">
+                            <thead>
+                                <tr>
+                                    <th>Driver Series</th>
+                                    <th class="num">MI t+1</th>
+                                    <th class="num">MI t+2</th>
+                                    <th class="num">MI t+5</th>
+                                    <th>Strongest Transition</th>
+                                    <th class="num">Peak Lift</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </article>
+
+                <article class="panel span-6">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Macro-Conditioned Transition Matrix</h2>
+                            <p class="panel-subtitle" id="cm-macro-readout">Slide exogenous macro stress z-score to inspect inhomogeneous transition shifts</p>
+                        </div>
+                        <span class="badge mono" id="cm-z-badge">z = 0.0&sigma;</span>
+                    </div>
+                    <div class="macro-slider-row">
+                        <span class="mono muted-sm">Calm (&minus;1.5&sigma;)</span>
+                        <input type="range" id="cm-macro-slider" min="-1.5" max="2.5" step="0.1" value="0.0" aria-label="Macro stress z-score" />
+                        <span class="mono muted-sm">Stress (+2.5&sigma;)</span>
+                    </div>
+                    <div id="cm-macro-matrix" class="matrix-wrap"></div>
+                </article>
+            </div>
+        </section>
+
+        <!-- TAB 6: PHASE 7, 8 & 10 — VOL SURFACE, TAIL HEDGES, PAPER DESK & LINEAGE -->
+        <section class="tab-panel" id="panel-volhedges" role="tabpanel">
+            <div class="grid-12">
+                <!-- Vol Surface & Greeks Telemetry Strip -->
+                <div class="span-12 mc-kpi-strip" style="grid-template-columns: repeat(4, minmax(0, 1fr));">
+                    <div class="mini-kpi">
+                        <span class="mini-label">IMPLIED / REALIZED VOL</span>
+                        <span class="mini-val mono" id="vol-iv">--</span>
+                        <span class="mini-sub mono" id="vol-rv">--</span>
+                    </div>
+                    <div class="mini-kpi">
+                        <span class="mini-label">VIX / VIX3M TERM SLOPE</span>
+                        <span class="mini-val mono" id="vol-term-ratio">--</span>
+                        <span class="mini-sub" id="vol-term-state">--</span>
+                    </div>
+                    <div class="mini-kpi">
+                        <span class="mini-label">VARIANCE RISK PREMIUM</span>
+                        <span class="mini-val mono" id="vol-vrp">--</span>
+                        <span class="mini-sub">IV &minus; 20D RV spread</span>
+                    </div>
+                    <div class="mini-kpi">
+                        <span class="mini-label">21D HEDGE GREEKS (BS)</span>
+                        <span class="mini-val mono" id="vol-greeks">--</span>
+                        <span class="mini-sub mono" id="vol-greeks-sub">--</span>
+                    </div>
+                </div>
+
+                <!-- Phase 7: Conditional Tail-Hedge Lab -->
+                <article class="panel span-4">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Conditional Tail-Hedge Lab</h2>
+                            <p class="panel-subtitle">Triggers rolling 21D hedges only when causal Crisis probability exceeds threshold</p>
+                        </div>
+                    </div>
+                    <form id="options-hedge-form" class="stack-form">
+                        <div class="field">
+                            <label for="opt-hedge-type">Option Overlay Structure</label>
+                            <select id="opt-hedge-type" class="input-field">
+                                <option value="protective_put" selected>Protective Put (OTM Downside Floor)</option>
+                                <option value="collar">Zero-Cost Collar (Put + Short Call)</option>
+                                <option value="covered_call">Covered Call (Carry Yield Overlay)</option>
+                                <option value="vix_call">VIX Call Tail-Spike Sleeve</option>
+                            </select>
+                        </div>
+                        <div class="form-row-2">
+                            <div class="field">
+                                <label for="opt-otm-pct">OTM Strike (%)</label>
+                                <input type="number" id="opt-otm-pct" class="input-field mono" min="1" max="15" step="1" value="5" />
+                            </div>
+                            <div class="field">
+                                <label for="opt-trigger">Crisis Trigger (%)</label>
+                                <input type="number" id="opt-trigger" class="input-field mono" min="10" max="90" step="5" value="35" />
+                            </div>
+                        </div>
+                        <button type="submit" id="run-options-btn" class="btn btn-primary btn-full">Run Tail-Hedge Backtest</button>
+                    </form>
+                </article>
+
+                <article class="panel span-8">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Conditional vs. Always-On vs. Unhedged Equity</h2>
+                            <p class="panel-subtitle">Black&ndash;Scholes daily mark-to-market net of option bid-ask roll spread</p>
+                        </div>
+                        <span class="badge mono" id="hedge-active-badge">--</span>
+                    </div>
+                    <div class="chart-box chart-box-md">
+                        <canvas id="options-hedge-chart"></canvas>
+                    </div>
+                    <div class="table-scroll" style="margin-top:12px">
+                        <table class="data-table" id="options-scorecard-table">
+                            <thead>
+                                <tr>
+                                    <th>Metric</th>
+                                    <th class="num">Conditional Hedge</th>
+                                    <th class="num">Always-On Hedge</th>
+                                    <th class="num">Unhedged Spot</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </article>
+
+                <!-- Phase 8: Live Paper-Trading Desk & Circuit Breakers -->
+                <article class="panel span-6">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Live Paper-Trading Desk &amp; Circuit Breakers</h2>
+                            <p class="panel-subtitle">SQLite-persisted portfolios with idempotent daily orders and automatic max-drawdown HALT</p>
+                        </div>
+                        <button type="button" id="create-paper-btn" class="btn btn-primary btn-xs">Create Paper Desk</button>
+                    </div>
+                    <div id="paper-portfolios-list" class="record-list" style="max-height:240px"></div>
+                </article>
+
+                <!-- Phase 10: Immutable SHA-256 Lineage & Plugin Registry -->
+                <article class="panel span-6">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Immutable SHA-256 Lineage &amp; Plugin Hooks</h2>
+                            <p class="panel-subtitle">Bit-for-bit reproducible experiment manifests (atol &le; 1e&minus;12) and extensible plugins</p>
+                        </div>
+                    </div>
+                    <div id="lineage-list" class="record-list" style="max-height:130px"></div>
+                    <div class="control-label" style="margin-top:12px">REGISTERED PLUGINS</div>
+                    <div id="plugins-list" class="record-list" style="max-height:110px"></div>
+                </article>
+            </div>
+        </section>
+    </main>
+
+    <!-- Phase 9: Slide-Out Grounded AI Quant Copilot Drawer -->
+    <aside class="copilot-drawer hidden" id="copilot-drawer" aria-label="Grounded AI Quant Copilot">
+        <div class="modal-header">
+            <div>
+                <h3>Grounded Quant Copilot</h3>
+                <p class="panel-subtitle">100% live tool-executed numbers with Run ID citations</p>
+            </div>
+            <button type="button" class="icon-close" id="close-copilot-btn" aria-label="Close Copilot">&times;</button>
+        </div>
+        <div class="copilot-prompts">
+            <button type="button" class="era-pill copilot-chip" data-q="Analyze t-HMM-3, check HSMM hazard and BOCPD structural breaks, and audit model drift">t-HMM-3 + BOCPD + Drift</button>
+            <button type="button" class="era-pill copilot-chip" data-q="Compare conditional protective put hedge vs unhedged and run a 10d shock stress test">Put Hedge + 10d Shock</button>
+            <button type="button" class="era-pill copilot-chip" data-q="Audit 5-factor attribution alpha and run a multi-asset risk parity portfolio">5-Factor + Risk Parity</button>
+        </div>
+        <div class="copilot-feed" id="copilot-feed">
+            <div class="muted-sm">Ask any quantitative question about regimes, Student-t tails, options hedges, factor alpha, or drift. Every number is computed live from the API.</div>
+        </div>
+        <form id="copilot-form" class="copilot-input-row">
+            <input type="text" id="copilot-input" class="input-field" style="flex:1" placeholder="Ask Quant Copilot..." autocomplete="off" />
+            <button type="submit" id="copilot-send-btn" class="btn btn-primary btn-sm">Run</button>
+        </form>
+    </aside>
+
+    <footer class="footer">
+        <div class="footer-inner">
+            <span>REGIME Quantitative Markov Terminal v7.0 &mdash; <a href="/api/docs" target="_blank" class="footer-link">OpenAPI Docs</a> &middot; Educational &amp; research simulation only.</span>
+            <span class="mono footer-shortcuts">Shortcuts: <kbd>1</kbd>&ndash;<kbd>7</kbd> Tabs &middot; <kbd>/</kbd> Lookup Ticker &middot; <kbd>Ctrl+K</kbd> Commands &middot; <kbd>Ctrl+J</kbd> Copilot &middot; <kbd>U</kbd> CSV</span>
+        </div>
+    </footer>
+
+    <!-- CSV Upload Modal -->
+    <div class="modal-backdrop hidden" id="upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-modal-title">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3 id="upload-modal-title">Load Custom Market Series (CSV)</h3>
+                    <p class="panel-subtitle">Persisted automatically in SQLite across restarts</p>
+                </div>
+                <button type="button" class="icon-close" id="close-upload-modal" aria-label="Close modal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="dropzone" id="csv-dropzone">
+                    <div class="dropzone-title">Drop a .csv file here or click to browse</div>
+                    <div class="dropzone-sub">Automatically detects date &amp; price columns and cleans holiday gaps</div>
+                    <input type="file" id="csv-file-input" accept=".csv,text/csv" class="hidden" />
+                </div>
+                <div class="field">
+                    <label for="upload-display-name">Display Label (optional)</label>
+                    <input type="text" id="upload-display-name" class="input-field" placeholder="e.g., NASDAQ 100 (QQQ) or BTC-USD" />
+                </div>
+                <div class="upload-file-status mono hidden" id="upload-file-status"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-ghost" id="cancel-upload-btn">Cancel</button>
+                <button type="button" class="btn btn-primary" id="confirm-upload-btn" disabled>Analyze Series</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Phase 4: Saved Experiments & Alert Rules Modal -->
+    <div class="modal-backdrop hidden" id="runs-modal" role="dialog" aria-modal="true" aria-labelledby="runs-modal-title">
+        <div class="modal-card modal-wide">
+            <div class="modal-header">
+                <div>
+                    <h3 id="runs-modal-title">Saved Experiments &amp; Regime Alerts (SQLite)</h3>
+                    <p class="panel-subtitle">Persistent experiment snapshots and automated regime-flip / streak / entropy alert rules</p>
+                </div>
+                <button type="button" class="icon-close" id="close-runs-modal" aria-label="Close modal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="runs-section">
+                    <div class="section-row">
+                        <span class="control-label">SAVE CURRENT WORKSPACE EXPERIMENT</span>
+                        <div class="inline-form-tight">
+                            <input type="text" id="exp-name-input" class="input-field input-sm" placeholder="Experiment name..." />
+                            <button type="button" id="save-exp-btn" class="btn btn-primary btn-sm">Save Snapshot</button>
+                        </div>
+                    </div>
+                    <div id="experiments-list" class="record-list"></div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="runs-section">
+                    <div class="section-row">
+                        <span class="control-label">REGIME ALERT RULES</span>
+                        <button type="button" id="eval-alerts-btn" class="btn btn-secondary btn-xs">Evaluate All Rules Now</button>
+                    </div>
+                    <form id="alert-rule-form" class="inline-form-tight" style="margin: 8px 0;">
+                        <input type="text" id="alert-name-input" class="input-field input-sm" placeholder="Alert name" style="flex:1" />
+                        <select id="alert-cond-select" class="input-field input-sm">
+                            <option value="regime_flip">Regime Flip</option>
+                            <option value="streak_gte">Streak &ge; N days</option>
+                            <option value="entropy_gte">HMM Entropy &ge;</option>
+                            <option value="drawdown_lte">Drawdown &le; %</option>
+                        </select>
+                        <input type="number" id="alert-thr-input" class="input-field input-sm mono" step="0.1" value="3" style="width:74px" />
+                        <button type="submit" class="btn btn-primary btn-sm">Add Rule</button>
+                    </form>
+                    <div id="alerts-rules-list" class="record-list"></div>
+                    <div class="control-label" style="margin-top:10px">TRIGGERED ALERT LOG</div>
+                    <div id="alerts-events-list" class="record-list"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Phase 5: Command Palette (Ctrl+K) -->
+    <div class="modal-backdrop hidden" id="cmd-modal" role="dialog" aria-modal="true" aria-label="Command palette">
+        <div class="modal-card cmd-card">
+            <input type="text" id="cmd-search-input" class="cmd-input" placeholder="Type a command, tab, regime mode, or export..." autocomplete="off" />
+            <div id="cmd-results-list" class="cmd-list"></div>
+        </div>
+    </div>
+
+    <!-- Toast Notification Stack -->
+    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+    <script type="module" src="js/app.js"></script>
+</body>
+</html>
