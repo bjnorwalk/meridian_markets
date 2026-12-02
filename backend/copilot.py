@@ -34,7 +34,21 @@ FALLBACK_GROQ_MODEL = "llama-3.1-8b-instant"
 
 
 def _groq_api_key() -> str:
-    return (os.environ.get("GROQ_API_KEY") or "").strip()
+    return (os.environ.get("GROQ_API_KEY") or "").strip().strip('"').strip("'")
+
+
+def _sanitize_groq_error(exc: Exception) -> str:
+    """Return a short non-secret HTTP/API error summary (never includes API keys)."""
+    if isinstance(exc, urllib.error.HTTPError):
+        code_tag = ""
+        try:
+            body = json.loads(exc.read().decode("utf-8", errors="replace"))
+            err_obj = body.get("error") or {}
+            code_tag = str(err_obj.get("code") or err_obj.get("type") or err_obj.get("message") or "")[:64]
+        except Exception:
+            code_tag = str(exc.reason or "")[:64]
+        return f"Groq HTTP {exc.code}{(': ' + code_tag) if code_tag else ''}"
+    return f"{type(exc).__name__}: {str(exc)[:64]}"
 
 
 def _groq_model_name() -> str:
@@ -399,14 +413,14 @@ def _call_groq_sync(
 ) -> Tuple[str, str]:
     """Call Groq Chat Completions API (non-streaming) with automatic model fallback."""
     models_to_try = [model] + ([FALLBACK_GROQ_MODEL] if model != FALLBACK_GROQ_MODEL else [])
-    last_err: Optional[Exception] = None
+    last_reason = "Groq completion failed."
     for mdl in models_to_try:
         payload = json.dumps(
             {
                 "model": mdl,
                 "messages": messages,
                 "temperature": 0.2,
-                "max_tokens": 550,
+                "max_completion_tokens": 550,
                 "stream": False,
             }
         ).encode("utf-8")
@@ -418,7 +432,7 @@ def _call_groq_sync(
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
                 "Accept": "application/json",
-                "User-Agent": "RegimeQuantTerminal/13.5",
+                "User-Agent": "Mozilla/5.0 (compatible; RegimeQuantTerminal/13.5)",
             },
         )
         try:
@@ -430,9 +444,9 @@ def _call_groq_sync(
                 if content:
                     return content, str(body.get("model") or mdl)
         except Exception as exc:
-            last_err = exc
+            last_reason = _sanitize_groq_error(exc)
             continue
-    raise last_err or RuntimeError("Groq completion failed.")
+    raise RuntimeError(last_reason)
 
 
 def _stream_groq_deltas(
@@ -443,14 +457,14 @@ def _stream_groq_deltas(
 ) -> Iterator[Tuple[str, str]]:
     """Yield (delta_text, resolved_model) chunks live from Groq SSE Chat Completions."""
     models_to_try = [model] + ([FALLBACK_GROQ_MODEL] if model != FALLBACK_GROQ_MODEL else [])
-    last_err: Optional[Exception] = None
+    last_reason = "Groq streaming failed."
     for mdl in models_to_try:
         payload = json.dumps(
             {
                 "model": mdl,
                 "messages": messages,
                 "temperature": 0.2,
-                "max_tokens": 550,
+                "max_completion_tokens": 550,
                 "stream": True,
             }
         ).encode("utf-8")
@@ -462,7 +476,7 @@ def _stream_groq_deltas(
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
                 "Accept": "text/event-stream",
-                "User-Agent": "RegimeQuantTerminal/13.5",
+                "User-Agent": "Mozilla/5.0 (compatible; RegimeQuantTerminal/13.5)",
             },
         )
         try:
@@ -489,9 +503,9 @@ def _stream_groq_deltas(
                 if emitted_any:
                     return
         except Exception as exc:
-            last_err = exc
+            last_reason = _sanitize_groq_error(exc)
             continue
-    raise last_err or RuntimeError("Groq streaming failed.")
+    raise RuntimeError(last_reason)
 
 
 def run_grounded_copilot(
@@ -513,6 +527,7 @@ def run_grounded_copilot(
     surface = str(context.get("surface") or "pro").strip().lower()
     llm_provider = "deterministic"
     llm_model = "deterministic-engine"
+    llm_fallback_reason = ""
 
     if llm_caller is not None:
         answer = llm_caller(clean_query, citations)
@@ -523,13 +538,14 @@ def run_grounded_copilot(
             msgs = _build_groq_messages(clean_query, bullets, citations, surface=surface)
             answer, llm_model = _call_groq_sync(msgs, _groq_api_key(), _groq_model_name())
             llm_provider = "groq"
-        except Exception:
+        except Exception as exc:
             answer = deterministic_answer
             llm_provider = "deterministic_fallback"
+            llm_fallback_reason = str(exc)[:100]
     else:
         answer = deterministic_answer
 
-    return {
+    out = {
         "query": clean_query,
         "answer": answer,
         "deterministic_summary": deterministic_answer,
@@ -541,6 +557,9 @@ def run_grounded_copilot(
         "latency_ms": round((time.monotonic() - t0) * 1000.0, 1),
         "grounded": True,
     }
+    if llm_fallback_reason:
+        out["llm_fallback_reason"] = llm_fallback_reason
+    return out
 
 
 def stream_grounded_copilot(
