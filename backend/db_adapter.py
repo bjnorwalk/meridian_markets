@@ -67,19 +67,36 @@ def normalize_postgres_url(url: str) -> str:
     return clean
 
 
+def _postgres_url_from_env() -> str:
+    """Resolve PostgreSQL DSN from standard Railway / Heroku / libpq environment variables."""
+    for var in ("DATABASE_URL", "DATABASE_PRIVATE_URL", "POSTGRES_URL", "DATABASE_PUBLIC_URL"):
+        val = (os.environ.get(var) or "").strip()
+        if val and is_postgres_target(val):
+            return normalize_postgres_url(val)
+    pghost = (os.environ.get("PGHOST") or "").strip()
+    pguser = (os.environ.get("PGUSER") or "").strip()
+    pgdb = (os.environ.get("PGDATABASE") or "").strip()
+    if pghost and pguser and pgdb:
+        pgpass = (os.environ.get("PGPASSWORD") or "").strip()
+        pgport = (os.environ.get("PGPORT") or "5432").strip()
+        auth = f"{pguser}:{pgpass}@" if pgpass else f"{pguser}@"
+        return f"postgresql://{auth}{pghost}:{pgport}/{pgdb}"
+    return ""
+
+
 def resolve_database_target(explicit: Optional[str] = None, default_base_dir: Optional[str] = None) -> str:
     """Resolve active persistence target with strict precedence:
     1. Explicit argument (unit tests / custom instances)
-    2. DATABASE_URL (Railway Managed PostgreSQL)
+    2. DATABASE_URL / DATABASE_PRIVATE_URL / POSTGRES_URL / PG* (Railway Managed PostgreSQL)
     3. REGIME_DB_PATH (explicit SQLite file override)
     4. DATA_DIR/regime_terminal.db (Railway persistent volume)
     5. <backend>/data/regime_terminal.db (local default)
     """
     if explicit and str(explicit).strip():
         return str(explicit).strip()
-    db_url = (os.environ.get("DATABASE_URL") or "").strip()
-    if db_url and is_postgres_target(db_url):
-        return normalize_postgres_url(db_url)
+    pg_url = _postgres_url_from_env()
+    if pg_url:
+        return pg_url
     explicit_path = (os.environ.get("REGIME_DB_PATH") or "").strip()
     if explicit_path:
         return explicit_path
@@ -94,7 +111,7 @@ def get_database_status(target: str) -> Dict[str, Any]:
     pg = is_postgres_target(target)
     return {
         "engine": "postgresql" if pg else "sqlite",
-        "database_url_configured": bool((os.environ.get("DATABASE_URL") or "").strip()),
+        "database_url_configured": bool(_postgres_url_from_env()),
         "data_dir_configured": bool((os.environ.get("DATA_DIR") or "").strip()),
         "persistent_shared_cache": True,
     }
@@ -257,6 +274,19 @@ class PostgresCursorAdapter:
         return [r for r in (self._wrap_row(x) for x in self._cur.fetchall()) if r is not None]
 
 
+def _sanitize_pg_params(params: Sequence[Any]) -> Tuple[Any, ...]:
+    """Convert NumPy scalars cleanly to native Python primitives so psycopg never rejects them."""
+    clean: List[Any] = []
+    for v in params:
+        if hasattr(v, "item") and callable(v.item):
+            try:
+                v = v.item()
+            except Exception:
+                pass
+        clean.append(v)
+    return tuple(clean)
+
+
 class PostgresConnectionAdapter:
     """Wraps a raw PostgreSQL DB-API connection with sqlite3.Connection-compatible execute & executescript."""
 
@@ -268,7 +298,7 @@ class PostgresConnectionAdapter:
         if not pg_sql:
             return PostgresCursorAdapter(None, lastrowid=0, rowcount=0, prefetched_rows=[])
         cur = self._conn.cursor()
-        cur.execute(pg_sql, tuple(params) if params else None)
+        cur.execute(pg_sql, _sanitize_pg_params(params) if params else None)
         if expects_id:
             row = cur.fetchone()
             if row is not None:
@@ -305,21 +335,31 @@ def set_postgres_connector_for_testing(connector: Optional[Callable[[str], Any]]
 def _connect_postgres_raw(dsn: str) -> Any:
     if _CUSTOM_PG_CONNECTOR is not None:
         return _CUSTOM_PG_CONNECTOR(dsn)
+    driver = None
     try:
         import psycopg  # type: ignore
 
-        return psycopg.connect(dsn)
+        driver = ("psycopg", psycopg)
     except ImportError:
-        pass
-    try:
-        import psycopg2  # type: ignore
+        try:
+            import psycopg2  # type: ignore
 
-        return psycopg2.connect(dsn)
-    except ImportError as exc:
-        raise RuntimeError(
-            "DATABASE_URL is set to PostgreSQL, but neither 'psycopg' nor 'psycopg2' is installed. "
-            "Install with: pip install 'psycopg[binary]'"
-        ) from exc
+            driver = ("psycopg2", psycopg2)
+        except ImportError as exc:
+            raise RuntimeError(
+                "DATABASE_URL is set to PostgreSQL, but neither 'psycopg' nor 'psycopg2' is installed. "
+                "Install with: pip install 'psycopg[binary]'"
+            ) from exc
+
+    last_err: Optional[Exception] = None
+    for attempt in range(3):
+        try:
+            return driver[1].connect(dsn, connect_timeout=10)
+        except Exception as exc:
+            last_err = exc
+            if attempt < 2:
+                time.sleep(0.4 * (2 ** attempt))
+    raise last_err or RuntimeError("Failed to connect to PostgreSQL.")
 
 
 def ensure_sqlite_parent_dir(target: str) -> None:

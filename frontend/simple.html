@@ -74,6 +74,7 @@
                 <button type="button" id="simple-sfx-btn" class="te-switch" title="Toggle mechanical click sounds (muted by default)">
                     <span class="te-switch-led"></span>SFX
                 </button>
+                <button type="button" id="simple-copilot-btn" class="btn btn-primary btn-sm" title="Ask Groq-Powered Grounded AI Copilot">Copilot</button>
                 <button type="button" id="simple-briefings-btn" class="btn btn-secondary btn-sm" title="Daily EOD Briefings, Alerts &amp; Shareable Snapshots">Briefings</button>
                 <button type="button" id="simple-aura-btn" class="btn btn-ghost btn-sm aura-btn active" title="Toggle Living WebGL Weather Shader &amp; Aura">Aura</button>
                 <button type="button" id="pwa-install-btn" class="btn btn-primary btn-sm hidden" title="Install REGIME mobile app">Install App</button>
@@ -536,6 +537,30 @@
             </div>
         </div>
     </div>
+
+    <!-- v13.5 Guided Slide-Out Groq-Powered AI Copilot Drawer -->
+    <aside class="copilot-drawer hidden" id="simple-copilot-drawer" aria-label="Plain-English AI Market Copilot">
+        <div class="modal-header">
+            <div>
+                <h3>REGIME AI Copilot</h3>
+                <p class="panel-subtitle">Plain-English answers grounded in live market weather, FRED macro &amp; your portfolio</p>
+            </div>
+            <button type="button" class="icon-close" id="close-simple-copilot-btn" aria-label="Close Copilot">&times;</button>
+        </div>
+        <div class="copilot-prompts">
+            <button type="button" class="era-pill simple-copilot-chip" data-sq-prompt="Explain today's market weather and FRED macro indicators in plain English">Market Weather + Macro</button>
+            <button type="button" class="era-pill simple-copilot-chip" data-sq-prompt="Review my portfolio health, overlap, personal return, and tax savings">My Portfolio Health</button>
+            <button type="button" class="era-pill simple-copilot-chip" data-sq-prompt="Summarize company valuation, upcoming earnings, and latest news for this asset">Valuation + Earnings</button>
+            <button type="button" class="era-pill simple-copilot-chip" data-sq-prompt="How might a sudden market crash shock impact returns right now?">Crash Risk Check</button>
+        </div>
+        <div class="copilot-feed" id="simple-copilot-feed">
+            <div class="muted-sm">Ask anything in plain English about market conditions, macro trends, or your portfolio health. Every figure is verified live from our analytics engine.</div>
+        </div>
+        <form id="simple-copilot-form" class="copilot-input-row">
+            <input type="text" id="simple-copilot-input" class="input-field" style="flex:1" placeholder="Ask about market weather or your portfolio..." autocomplete="off" />
+            <button type="submit" id="simple-copilot-send-btn" class="btn btn-primary btn-sm">Ask</button>
+        </form>
+    </aside>
 
     <footer class="footer">
         <div class="footer-inner">

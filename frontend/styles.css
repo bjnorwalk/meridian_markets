@@ -3460,3 +3460,25 @@ body.theme-light .macro-fred-strip {
         display: none;
     }
 }
+
+/* v13.5 Copilot Provider Badge & Turn Header */
+.copilot-turn-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+}
+.copilot-provider-badge {
+    font-size: 9.5px;
+    letter-spacing: 0.08em;
+    flex-shrink: 0;
+}
+@media (max-width: 640px) {
+    .copilot-drawer {
+        width: 100vw !important;
+        max-width: 100vw !important;
+        right: 0 !important;
+    }
+}

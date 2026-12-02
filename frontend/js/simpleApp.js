@@ -38,6 +38,7 @@ import {
     upsertPortfolioPosition,
 } from "./api.js";
 import { checkAndRenderSharedSnapshot, openBriefingsModal } from "./briefingsModal.js";
+import { runStreamingCopilotTurn } from "./copilotStream.js";
 import { isLightweightAvailable, renderLightweightHero } from "./heroChart.js";
 import {
     hydrateFredMacroStrip,
@@ -1173,6 +1174,52 @@ function wireSimpleEvents() {
                 btn.textContent = "Sync Dividends";
             }
         }
+    });
+
+    // v13.5 Guided Groq-Powered Streaming AI Copilot Drawer
+    const sCopilotDrawer = document.getElementById("simple-copilot-drawer");
+    const sCopilotFeed = document.getElementById("simple-copilot-feed");
+    const sCopilotInput = document.getElementById("simple-copilot-input");
+    const sendSimpleCopilot = async (q) => {
+        const text = String(q || "").trim();
+        if (!text) return;
+        const btn = document.getElementById("simple-copilot-send-btn");
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "…";
+        }
+        if (sCopilotInput) sCopilotInput.value = "";
+        try {
+            await runStreamingCopilotTurn({
+                feedEl: sCopilotFeed,
+                query: text,
+                payload: {
+                    dataset: sState.dataset || "sp500",
+                    regime_mode: "returns_3",
+                    portfolio_id: sState.activePortfolioId || "",
+                    surface: "guided",
+                },
+            });
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = "Ask";
+            }
+        }
+    };
+    document.getElementById("simple-copilot-btn")?.addEventListener("click", () => {
+        sCopilotDrawer?.classList.remove("hidden");
+        sCopilotInput?.focus();
+    });
+    document.getElementById("close-simple-copilot-btn")?.addEventListener("click", () => {
+        sCopilotDrawer?.classList.add("hidden");
+    });
+    document.getElementById("simple-copilot-form")?.addEventListener("submit", (e) => {
+        e.preventDefault();
+        sendSimpleCopilot(sCopilotInput?.value);
+    });
+    document.querySelectorAll(".simple-copilot-chip").forEach((chip) => {
+        chip.addEventListener("click", () => sendSimpleCopilot(chip.getAttribute("data-sq-prompt")));
     });
 
     // Keyboard shortcuts
