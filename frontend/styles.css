@@ -1708,9 +1708,27 @@ input[type="range"]::-webkit-slider-thumb {
     align-items: center;
     margin-bottom: 12px;
 }
+.sp-pf-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+.sp-add-form {
+    display: grid;
+    grid-template-columns: minmax(170px, 1.5fr) 105px 125px auto;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 12px;
+}
 @media (max-width: 960px) {
     .pv-position-form { grid-template-columns: 1fr 1fr; }
     .tx-inline-form { grid-template-columns: 1fr 1fr; }
+    .sp-add-form { grid-template-columns: 1fr 1fr; }
 }
 
 /* ---------------- Dual-Surface Switcher, Pulse Tape & Guided Investor UI ---------------- */

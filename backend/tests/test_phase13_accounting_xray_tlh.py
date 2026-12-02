@@ -163,6 +163,35 @@ class TestPhase13AccountingXrayAndTlh(unittest.TestCase):
         self.assertEqual(st_del, 200)
         self.assertTrue(res_del["deleted"])
 
+    def test_blank_portfolio_and_symbol_add_delete_flow(self) -> None:
+        ws = "test_easy_holdings_ws"
+        st_c, created = api_service.handle_portfolio_create(
+            {"name": "Blank Test Desk", "initial_capital": 25000.0, "template_id": "empty"},
+            workspace_id=ws,
+        )
+        self.assertEqual(st_c, 200)
+        pid = int(created["portfolio"]["id"])
+        self.assertEqual(len(created["portfolio"]["positions"]), 0)
+        self.assertAlmostEqual(created["portfolio"]["cash"], 25000.0, places=2)
+
+        # Add by symbol alias ("QQQ" -> resolves cleanly without needing dataset_id)
+        st_add, ov_add = api_service.handle_portfolio_upsert_position(
+            {"portfolio_id": pid, "symbol": "QQQ", "shares": 10.0, "allow_fetch": False},
+            workspace_id=ws,
+        )
+        self.assertEqual(st_add, 200)
+        self.assertEqual(len(ov_add["holdings"]), 1)
+        added_ds = ov_add["holdings"][0]["dataset_id"]
+
+        # Delete without crediting cash leaves cash intact at $25,000
+        st_rm, ov_rm = api_service.handle_portfolio_remove_position(
+            {"portfolio_id": pid, "dataset_id": added_ds, "credit_cash": False},
+            workspace_id=ws,
+        )
+        self.assertEqual(st_rm, 200)
+        self.assertEqual(len(ov_rm["holdings"]), 0)
+        self.assertAlmostEqual(ov_rm["summary"]["cash"], 25000.0, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

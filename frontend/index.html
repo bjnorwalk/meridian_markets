@@ -358,9 +358,10 @@
                         <div class="pv-command-group">
                             <span class="control-label">ACTIVE PORTFOLIO</span>
                             <div class="inline-form-tight">
-                                <select id="pv-portfolio-select" class="input-field input-sm" style="min-width:210px" aria-label="Select portfolio"></select>
-                                <button type="button" id="pv-new-portfolio-btn" class="btn btn-secondary btn-xs">+ New</button>
-                                <button type="button" id="pv-delete-portfolio-btn" class="btn btn-ghost btn-xs" title="Delete active portfolio">Delete</button>
+                                <select id="pv-portfolio-select" class="input-field input-sm" style="min-width:200px" aria-label="Select portfolio"></select>
+                                <button type="button" id="pv-new-portfolio-btn" class="btn btn-secondary btn-xs" title="Create new starter portfolio">+ New</button>
+                                <button type="button" id="pv-blank-portfolio-btn" class="btn btn-ghost btn-xs" title="Create empty cash portfolio to add holdings manually">+ Blank</button>
+                                <button type="button" id="pv-delete-portfolio-btn" class="btn btn-ghost btn-xs neg" title="Delete active portfolio">Delete</button>
                             </div>
                         </div>
 
@@ -497,16 +498,37 @@
                         </div>
                     </div>
 
-                    <form id="pv-position-form" class="pv-position-form">
-                        <div class="field">
+                    <form id="pv-position-form" class="pv-position-form" autocomplete="off">
+                        <div class="field ticker-search-wrap" id="pv-symbol-wrap">
                             <div class="control-label-row">
-                                <label for="pv-pos-dataset">Asset / Series</label>
+                                <label for="pv-pos-symbol">Ticker / Stock / ETF</label>
                                 <div class="inline-form-tight" style="gap:10px">
-                                    <button type="button" id="pv-lookup-ticker-btn" class="btn-link-xs mono">+ Lookup Ticker</button>
                                     <button type="button" id="pv-import-broker-btn" class="btn-link-xs mono">+ Import CSV</button>
                                 </div>
                             </div>
-                            <select id="pv-pos-dataset" class="input-field input-sm"></select>
+                            <input
+                                type="text"
+                                id="pv-pos-symbol"
+                                class="input-field input-sm mono"
+                                placeholder="Type NVDA, VOO, AAPL, BTC-USD..."
+                                aria-label="Ticker symbol to add or edit"
+                                required
+                            />
+                            <div class="ticker-dropdown hidden" id="pv-symbol-dropdown" role="listbox">
+                                <div class="ticker-quick-bar">
+                                    <span class="picker-label">POPULAR</span>
+                                    <button type="button" class="ticker-chip mono" data-pv-quick="SPY">SPY</button>
+                                    <button type="button" class="ticker-chip mono" data-pv-quick="QQQ">QQQ</button>
+                                    <button type="button" class="ticker-chip mono" data-pv-quick="VOO">VOO</button>
+                                    <button type="button" class="ticker-chip mono" data-pv-quick="NVDA">NVDA</button>
+                                    <button type="button" class="ticker-chip mono" data-pv-quick="AAPL">AAPL</button>
+                                    <button type="button" class="ticker-chip mono" data-pv-quick="MSFT">MSFT</button>
+                                    <button type="button" class="ticker-chip mono" data-pv-quick="TLT">TLT</button>
+                                    <button type="button" class="ticker-chip mono" data-pv-quick="GLD">GLD</button>
+                                    <button type="button" class="ticker-chip mono" data-pv-quick="BTC-USD">BTC</button>
+                                </div>
+                                <div class="ticker-results" id="pv-symbol-results"></div>
+                            </div>
                         </div>
                         <div class="field">
                             <label for="pv-pos-shares">Shares / Units</label>
@@ -514,7 +536,7 @@
                         </div>
                         <div class="field">
                             <label for="pv-pos-cost">Avg Cost ($)</label>
-                            <input type="number" id="pv-pos-cost" class="input-field input-sm mono" min="0.01" step="any" placeholder="Auto latest" />
+                            <input type="number" id="pv-pos-cost" class="input-field input-sm mono" min="0.01" step="any" placeholder="Auto live price" />
                         </div>
                         <div class="field">
                             <label for="pv-pos-class">Sleeve / Class</label>
@@ -529,7 +551,7 @@
                             </select>
                         </div>
                         <div class="field" style="justify-content:flex-end">
-                            <button type="submit" id="pv-save-pos-btn" class="btn btn-primary btn-sm">Add / Update Position</button>
+                            <button type="submit" id="pv-save-pos-btn" class="btn btn-primary btn-sm">+ Add / Update Holding</button>
                         </div>
                     </form>
 

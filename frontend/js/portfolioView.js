@@ -413,9 +413,10 @@ export function renderHoldingsLedger(data, callbacks = {}) {
                 <td class="num ${dayCls}">${fmtSignedCurrency(h.day_pnl)}<div style="font-size:10px">${fmtPct(h.day_return, 2, true)}</div></td>
                 <td class="num ${unrlCls}">${fmtSignedCurrency(h.unrealized_pnl)}<div style="font-size:10px">${fmtPct(h.unrealized_pct, 2, true)}</div></td>
                 <td class="num">
-                    <div class="inline-form-tight" style="justify-content:flex-end">
-                        <button type="button" class="btn btn-ghost btn-xs" data-pv-edit="${h.dataset_id}">Edit</button>
-                        <button type="button" class="btn btn-ghost btn-xs neg" data-pv-sell="${h.dataset_id}">Sell</button>
+                    <div class="inline-form-tight" style="justify-content:flex-end;gap:4px">
+                        <button type="button" class="btn btn-ghost btn-xs" data-pv-edit="${h.dataset_id}" title="Edit shares &amp; cost">Edit</button>
+                        <button type="button" class="btn btn-ghost btn-xs" data-pv-sell="${h.dataset_id}" title="Sell position and credit cash">Sell</button>
+                        <button type="button" class="btn btn-ghost btn-xs neg" data-pv-del="${h.dataset_id}" title="Delete holding without crediting cash">&times;</button>
                     </div>
                 </td>
             </tr>`;
@@ -457,7 +458,14 @@ export function renderHoldingsLedger(data, callbacks = {}) {
     tbody.querySelectorAll("[data-pv-sell]").forEach((btn) => {
         btn.addEventListener("click", () => {
             const dsId = btn.getAttribute("data-pv-sell");
-            if (callbacks.onRemove) callbacks.onRemove(dsId);
+            if (callbacks.onRemove) callbacks.onRemove(dsId, true);
+        });
+    });
+
+    tbody.querySelectorAll("[data-pv-del]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const dsId = btn.getAttribute("data-pv-del");
+            if (callbacks.onRemove) callbacks.onRemove(dsId, false);
         });
     });
 }

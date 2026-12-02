@@ -1098,11 +1098,11 @@ async function runVolHedgesAndPaper() {
 function getPortfolioViewCallbacks() {
     return {
         onEdit: (holding) => {
-            const dsSel = document.getElementById("pv-pos-dataset");
+            const symIn = document.getElementById("pv-pos-symbol");
             const shIn = document.getElementById("pv-pos-shares");
             const costIn = document.getElementById("pv-pos-cost");
             const clsSel = document.getElementById("pv-pos-class");
-            if (dsSel) dsSel.value = holding.dataset_id;
+            if (symIn) symIn.value = holding.dataset_id;
             if (shIn) {
                 shIn.value = holding.shares;
                 shIn.focus();
@@ -1113,16 +1113,16 @@ function getPortfolioViewCallbacks() {
                     ? holding.asset_class
                     : "";
             }
-            showToast(`Editing ${holding.name} — adjust shares/cost and click Add / Update Position.`, "info");
+            showToast(`Editing ${holding.name} — adjust shares/cost and click Add / Update Holding.`, "info");
         },
-        onRemove: async (datasetId) => {
+        onRemove: async (datasetId, creditCash = true) => {
             try {
                 const res = await removePortfolioPosition({
                     ...getModelParams(),
                     portfolio_id: state.activePortfolioId,
                     dataset_id: datasetId,
                     target_engine: state.pvTargetEngine,
-                    credit_cash: true,
+                    credit_cash: creditCash,
                 });
                 state.lastPortfolioView = res;
                 state.activePortfolioId = res.portfolio?.id ?? state.activePortfolioId;
@@ -1131,7 +1131,13 @@ function getPortfolioViewCallbacks() {
                     { equityView: state.pvEquityView, allocView: state.pvAllocView },
                     getPortfolioViewCallbacks()
                 );
-                showToast(`Closed ${datasetId.toUpperCase()} position to cash.`, "success");
+                await refreshPortfolioAccounting();
+                showToast(
+                    creditCash
+                        ? `Sold ${datasetId.toUpperCase()} and credited proceeds to cash.`
+                        : `Deleted ${datasetId.toUpperCase()} from portfolio.`,
+                    "success"
+                );
             } catch (err) {
                 showToast(`Remove position failed: ${err.message}`, "error");
             }
@@ -2266,6 +2272,23 @@ function wireEvents() {
         }
     });
 
+    document.getElementById("pv-blank-portfolio-btn")?.addEventListener("click", async () => {
+        const count = (state.lastPortfolioView?.portfolios?.length || 1) + 1;
+        const name = `Custom Portfolio #${count}`;
+        try {
+            const res = await createUserPortfolio({
+                name,
+                initial_capital: 25000,
+                template_id: "empty",
+            });
+            state.activePortfolioId = res.portfolio?.id || null;
+            showToast(`Created blank portfolio "${name}" ($25,000 cash) — add any ticker below!`, "success");
+            await runPortfolioView();
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
     document.getElementById("pv-delete-portfolio-btn")?.addEventListener("click", async () => {
         if (!state.activePortfolioId) return;
         try {
@@ -2296,6 +2319,7 @@ function wireEvents() {
                     { equityView: state.pvEquityView, allocView: state.pvAllocView },
                     getPortfolioViewCallbacks()
                 );
+                await refreshPortfolioAccounting();
                 showToast(`Applied "${btn.textContent.trim()}" allocation template.`, "success");
             } catch (err) {
                 showToast(`Template error: ${err.message}`, "error");
@@ -2325,28 +2349,86 @@ function wireEvents() {
                 { equityView: state.pvEquityView, allocView: state.pvAllocView },
                 getPortfolioViewCallbacks()
             );
+            await refreshPortfolioAccounting();
             showToast(`Updated cash reserve to $${cashVal.toLocaleString("en-US", { minimumFractionDigits: 2 })}.`, "success");
         } catch (err) {
             showToast(err.message, "error");
         }
     });
 
+    // Live Ticker Autocomplete for Quant Pro Add/Update Holding
+    const pvSymWrap = document.getElementById("pv-symbol-wrap");
+    const pvSymIn = document.getElementById("pv-pos-symbol");
+    const pvSymDrop = document.getElementById("pv-symbol-dropdown");
+    const pvSymRes = document.getElementById("pv-symbol-results");
+    let pvSymTimer = null;
+    const doPvTickerSearch = async (q = "") => {
+        if (!pvSymDrop || !pvSymRes) return;
+        try {
+            const res = await searchTickers(q, 8);
+            const items = res.results || [];
+            pvSymRes.innerHTML = items
+                .map(
+                    (it) => `<button type="button" class="ticker-result-item" data-pv-pick="${it.symbol}">
+                        <div class="ticker-res-left">
+                            <div class="ticker-res-top"><span class="ticker-res-sym">${it.symbol}</span><span class="ticker-res-type">${it.type}</span></div>
+                            <div class="ticker-res-name">${it.name}</div>
+                        </div>
+                        <span class="ticker-res-action">Select</span>
+                    </button>`
+                )
+                .join("");
+            pvSymRes.querySelectorAll("[data-pv-pick]").forEach((el) => {
+                el.addEventListener("mousedown", (e) => {
+                    e.preventDefault();
+                    if (pvSymIn) pvSymIn.value = el.getAttribute("data-pv-pick");
+                    pvSymDrop.classList.add("hidden");
+                    document.getElementById("pv-pos-shares")?.focus();
+                });
+            });
+            pvSymDrop.classList.remove("hidden");
+        } catch {
+            // ignore search failures
+        }
+    };
+    pvSymIn?.addEventListener("focus", () => doPvTickerSearch(pvSymIn.value.trim()));
+    pvSymIn?.addEventListener("input", () => {
+        window.clearTimeout(pvSymTimer);
+        pvSymTimer = window.setTimeout(() => doPvTickerSearch(pvSymIn.value.trim()), 150);
+    });
+    document.querySelectorAll("[data-pv-quick]").forEach((chip) => {
+        chip.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            if (pvSymIn) pvSymIn.value = chip.getAttribute("data-pv-quick");
+            pvSymDrop?.classList.add("hidden");
+            document.getElementById("pv-pos-shares")?.focus();
+        });
+    });
+    document.addEventListener("click", (e) => {
+        if (pvSymWrap && !pvSymWrap.contains(e.target)) pvSymDrop?.classList.add("hidden");
+    });
+
     document.getElementById("pv-position-form")?.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const dsId = document.getElementById("pv-pos-dataset")?.value;
+        const rawSym = (pvSymIn?.value || "").trim();
         const shares = parseFloat(document.getElementById("pv-pos-shares")?.value);
         const costRaw = document.getElementById("pv-pos-cost")?.value;
         const avgCost = costRaw ? parseFloat(costRaw) : null;
         const assetClass = document.getElementById("pv-pos-class")?.value || "";
-        if (!dsId || Number.isNaN(shares) || shares <= 0) {
-            showToast("Enter a positive share quantity.", "error");
+        if (!rawSym || Number.isNaN(shares) || shares <= 0) {
+            showToast("Enter a ticker symbol and positive share quantity.", "error");
             return;
+        }
+        const saveBtn = document.getElementById("pv-save-pos-btn");
+        if (saveBtn) {
+            saveBtn.disabled = true;
+            saveBtn.textContent = "Fetching & Saving...";
         }
         try {
             const res = await upsertPortfolioPosition({
                 ...getModelParams(),
                 portfolio_id: state.activePortfolioId,
-                dataset_id: dsId,
+                symbol: rawSym,
                 shares,
                 avg_cost: avgCost,
                 asset_class: assetClass,
@@ -2358,11 +2440,19 @@ function wireEvents() {
                 { equityView: state.pvEquityView, allocView: state.pvAllocView },
                 getPortfolioViewCallbacks()
             );
+            await refreshPortfolioAccounting();
+            if (pvSymIn) pvSymIn.value = "";
             document.getElementById("pv-pos-shares").value = "";
             document.getElementById("pv-pos-cost").value = "";
-            showToast(`Saved ${dsId.toUpperCase()} (${shares} sh) to portfolio.`, "success");
+            pvSymDrop?.classList.add("hidden");
+            showToast(`Saved ${rawSym.toUpperCase()} (${shares} sh) to portfolio.`, "success");
         } catch (err) {
             showToast(err.message, "error");
+        } finally {
+            if (saveBtn) {
+                saveBtn.disabled = false;
+                saveBtn.textContent = "+ Add / Update Holding";
+            }
         }
     });
 

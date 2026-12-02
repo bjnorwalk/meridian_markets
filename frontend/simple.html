@@ -196,18 +196,32 @@
                     <div id="sp-health-checks" class="health-checks-list"></div>
                 </article>
 
-                <!-- Simple Portfolio Snapshot + Quick Rebalance -->
+                <!-- Simple Portfolio Snapshot + Direct Add/Edit/Delete Holdings -->
                 <article class="panel span-8">
                     <div class="panel-header">
                         <div>
                             <h2 class="panel-title">My Portfolio Snapshot</h2>
-                            <p class="panel-subtitle" id="sp-pf-sub">Synced with Quant Pro Portfolio Ledger (SQLite)</p>
+                            <p class="panel-subtitle" id="sp-pf-sub">Add any stock, ETF, or crypto by ticker &mdash; synced live with Quant Pro (SQLite)</p>
                         </div>
                         <div class="inline-form-tight">
-                            <button type="button" id="sp-import-csv-btn" class="btn btn-secondary btn-xs">Import Broker CSV</button>
-                            <button type="button" id="sp-rebalance-btn" class="btn btn-primary btn-xs">1-Click Risk Checkup Rebalance</button>
+                            <button type="button" id="sp-import-csv-btn" class="btn btn-secondary btn-xs">Import CSV</button>
+                            <button type="button" id="sp-rebalance-btn" class="btn btn-primary btn-xs">1-Click Rebalance</button>
                         </div>
                     </div>
+
+                    <div class="sp-pf-toolbar">
+                        <div class="inline-form-tight">
+                            <select id="sp-portfolio-select" class="input-field input-sm" style="min-width:170px" aria-label="Active portfolio"></select>
+                            <button type="button" id="sp-new-pf-btn" class="btn btn-secondary btn-xs" title="Create a fresh blank portfolio">+ New</button>
+                            <button type="button" id="sp-del-pf-btn" class="btn btn-ghost btn-xs neg" title="Delete active portfolio">Delete</button>
+                        </div>
+                        <form id="sp-cash-form" class="inline-form-tight">
+                            <span class="picker-label">CASH ($)</span>
+                            <input type="number" id="sp-cash-input" class="input-field input-sm mono" min="0" step="100" style="width:105px" aria-label="Portfolio cash balance" />
+                            <button type="submit" class="btn btn-secondary btn-xs">Set Cash</button>
+                        </form>
+                    </div>
+
                     <div class="mc-kpi-strip" style="grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom:14px;">
                         <div class="mini-kpi">
                             <span class="mini-label">TOTAL VALUE</span>
@@ -231,15 +245,48 @@
                         </div>
                     </div>
 
+                    <form id="sp-add-holding-form" class="sp-add-form" autocomplete="off">
+                        <div class="ticker-search-wrap" id="sp-symbol-wrap">
+                            <input
+                                type="text"
+                                id="sp-pos-symbol"
+                                class="input-field input-sm mono"
+                                placeholder="Add ticker (NVDA, VOO, AAPL...)"
+                                aria-label="Ticker symbol to add"
+                                required
+                            />
+                            <div class="ticker-dropdown hidden" id="sp-symbol-dropdown" role="listbox">
+                                <div class="ticker-quick-bar">
+                                    <span class="picker-label">POPULAR</span>
+                                    <button type="button" class="ticker-chip mono" data-sp-quick="SPY">SPY</button>
+                                    <button type="button" class="ticker-chip mono" data-sp-quick="QQQ">QQQ</button>
+                                    <button type="button" class="ticker-chip mono" data-sp-quick="VOO">VOO</button>
+                                    <button type="button" class="ticker-chip mono" data-sp-quick="NVDA">NVDA</button>
+                                    <button type="button" class="ticker-chip mono" data-sp-quick="AAPL">AAPL</button>
+                                    <button type="button" class="ticker-chip mono" data-sp-quick="MSFT">MSFT</button>
+                                    <button type="button" class="ticker-chip mono" data-sp-quick="TLT">TLT</button>
+                                    <button type="button" class="ticker-chip mono" data-sp-quick="GLD">GLD</button>
+                                    <button type="button" class="ticker-chip mono" data-sp-quick="BTC-USD">BTC</button>
+                                </div>
+                                <div class="ticker-results" id="sp-symbol-results"></div>
+                            </div>
+                        </div>
+                        <input type="number" id="sp-pos-shares" class="input-field input-sm mono" min="0.0001" step="any" placeholder="Shares" required aria-label="Number of shares" />
+                        <input type="number" id="sp-pos-cost" class="input-field input-sm mono" min="0.01" step="any" placeholder="Avg Cost (auto)" aria-label="Average cost per share" />
+                        <button type="submit" id="sp-add-pos-btn" class="btn btn-primary btn-sm">+ Add Holding</button>
+                    </form>
+
                     <div class="table-scroll">
                         <table class="data-table" id="sp-holdings-table">
                             <thead>
                                 <tr>
                                     <th>Holding</th>
+                                    <th class="num">Shares</th>
                                     <th class="num">Value</th>
                                     <th class="num">Portfolio %</th>
                                     <th class="num">Risk Share</th>
                                     <th class="num">Total Gain</th>
+                                    <th class="num">Actions</th>
                                 </tr>
                             </thead>
                             <tbody></tbody>

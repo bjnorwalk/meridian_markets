@@ -700,7 +700,20 @@ class PortfolioManager:
         # Build aligned historical price frame across all held assets + benchmark
         align_ids = list(dict.fromkeys(held_ids + [benchmark_id]))
         subset_map = {aid: available_datasets[aid] for aid in align_ids}
-        merged, _, ds_names = align_datasets(subset_map, start_date=start_date, end_date=end_date, min_overlap=20)
+        if len(align_ids) >= 2:
+            merged, _, ds_names = align_datasets(subset_map, start_date=start_date, end_date=end_date, min_overlap=20)
+        else:
+            only_id = align_ids[0]
+            raw_df, only_name = subset_map[only_id]
+            df_one = raw_df[["observation_date", "value"]].copy().sort_values("observation_date")
+            if start_date:
+                df_one = df_one[df_one["observation_date"] >= pd.Timestamp(start_date)]
+            if end_date:
+                df_one = df_one[df_one["observation_date"] <= pd.Timestamp(end_date)]
+            if len(df_one) < 2:
+                df_one = raw_df[["observation_date", "value"]].copy().sort_values("observation_date")
+            merged = df_one.rename(columns={"value": only_id}).reset_index(drop=True)
+            ds_names = {only_id: only_name}
 
         dates = merged["observation_date"].dt.strftime("%Y-%m-%d").tolist()
         n_days = len(dates)
