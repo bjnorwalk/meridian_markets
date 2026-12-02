@@ -708,17 +708,37 @@ function wireSimpleEvents() {
         }
     });
 
-    // DCA sliders & submit
+    // DCA Tactile Preset Pads & Steppers (Zero Range Drag Bars)
     const dcaM = document.getElementById("dca-monthly");
     const dcaY = document.getElementById("dca-years");
-    dcaM.addEventListener("input", () => {
+    const setDcaMonthly = (val) => {
+        const clamped = Math.max(0, Math.min(10000, Math.round(Number(val) || 0)));
+        if (dcaM) dcaM.value = String(clamped);
+        document.getElementById("dca-monthly-readout").textContent = `${fmtCurrency(clamped)} / mo`;
+        document.querySelectorAll("#dca-monthly-pads [data-dcam]").forEach((b) => {
+            b.classList.toggle("active", Number(b.getAttribute("data-dcam")) === clamped);
+        });
         playDetentClick(1500);
-        document.getElementById("dca-monthly-readout").textContent = `${fmtCurrency(dcaM.value)} / mo`;
-    });
-    dcaY.addEventListener("input", () => {
+    };
+    const setDcaYears = (val) => {
+        const clamped = Math.max(3, Math.min(35, Math.round(Number(val) || 10)));
+        if (dcaY) dcaY.value = String(clamped);
+        document.getElementById("dca-years-readout").textContent = `${clamped} years`;
+        document.querySelectorAll("#dca-years-pads [data-dcay]").forEach((b) => {
+            b.classList.toggle("active", Number(b.getAttribute("data-dcay")) === clamped);
+        });
         playDetentClick(1700);
-        document.getElementById("dca-years-readout").textContent = `${dcaY.value} years`;
-    });
+    };
+    document.querySelectorAll("#dca-monthly-pads [data-dcam]").forEach((b) =>
+        b.addEventListener("click", () => setDcaMonthly(b.getAttribute("data-dcam")))
+    );
+    document.getElementById("dca-monthly-dec")?.addEventListener("click", () => setDcaMonthly((Number(dcaM?.value) || 0) - 100));
+    document.getElementById("dca-monthly-inc")?.addEventListener("click", () => setDcaMonthly((Number(dcaM?.value) || 0) + 100));
+    document.querySelectorAll("#dca-years-pads [data-dcay]").forEach((b) =>
+        b.addEventListener("click", () => setDcaYears(b.getAttribute("data-dcay")))
+    );
+    document.getElementById("dca-years-dec")?.addEventListener("click", () => setDcaYears((Number(dcaY?.value) || 10) - 1));
+    document.getElementById("dca-years-inc")?.addEventListener("click", () => setDcaYears((Number(dcaY?.value) || 10) + 1));
     document.getElementById("dca-form").addEventListener("submit", (e) => {
         e.preventDefault();
         runDca();

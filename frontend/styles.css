@@ -57,6 +57,7 @@
     --te-recess: #040507;
     --te-cap-bg: #151923;
     --te-bevel: rgba(235, 243, 255, 0.10);
+    --shell-max: 1520px;
 }
 
 /* Direction 2: Fey Quiet Luxury Surface (Guided Investor View /simple) */
@@ -345,13 +346,13 @@ select:focus-visible {
 }
 
 .topbar-inner {
-    max-width: 1440px;
+    max-width: var(--shell-max);
     margin: 0 auto;
-    padding: 10px 24px;
+    padding: 9px 24px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
     flex-wrap: wrap;
 }
 
@@ -451,11 +452,11 @@ select:focus-visible {
     color: var(--text-primary);
     border: none;
     font-family: var(--font-sans);
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 600;
     outline: none;
     cursor: pointer;
-    max-width: 210px;
+    max-width: 172px;
 }
 .select-compact option { background: var(--bg-elevated); color: var(--text-primary); }
 
@@ -833,9 +834,9 @@ input[type="range"]::-webkit-slider-thumb {
 .workspace {
     flex: 1;
     width: 100%;
-    max-width: 1440px;
+    max-width: var(--shell-max);
     margin: 0 auto;
-    padding: 18px 24px 36px;
+    padding: 16px 24px 36px;
 }
 
 .kpi-grid {
@@ -1640,7 +1641,7 @@ input[type="range"]::-webkit-slider-thumb {
     border-bottom: 1px solid var(--border-subtle);
 }
 .pulse-tape-inner {
-    max-width: 1440px;
+    max-width: var(--shell-max);
     margin: 0 auto;
     padding: 7px 24px;
     display: flex;
@@ -1881,7 +1882,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .footer { border-top: 1px solid var(--border-subtle); background: var(--bg-surface); }
 .footer-inner {
-    max-width: 1440px;
+    max-width: var(--shell-max);
     margin: 0 auto;
     padding: 11px 24px;
     display: flex;
@@ -1926,19 +1927,13 @@ kbd {
    Split-View Draggable Panes, Odometer Rollups & Tufte Inline Sparklines.
    ========================================================================== */
 
-body.has-te-rail .topbar,
-body.has-te-rail .pulse-tape,
-body.has-te-rail .workspace,
-body.has-te-rail .footer {
-    margin-left: 56px;
+body.has-te-rail {
+    padding-left: 56px;
 }
 
-body.has-te-rail .workspace {
-    padding-bottom: 44px;
-}
-
-body.has-te-rail .footer {
-    padding-bottom: 98px;
+@media (max-width: 1480px) {
+    body.has-te-rail .brand-sub { display: none; }
+    body.has-te-rail .fetch-input { width: 145px; }
 }
 
 /* 1. Left 56px Anodized Hardware Icon Rail */
@@ -2249,39 +2244,39 @@ body.theme-light .hero-stage-foot {
     background: rgba(246, 244, 239, 0.68);
 }
 
-/* 3. Floating Bottom Glass Instrument Dock (Teenage Engineering OP-1 / TX-6) */
+/* 3. In-Flow Machined Hardware Instrument Console (Teenage Engineering OP-1 / TX-6)
+   Flush with workspace grid edges — zero overlap in fullscreen, dual-window, or mobile! */
 .te-dock {
-    position: fixed;
-    bottom: 14px;
-    left: calc(50% + 28px);
-    transform: translateX(-50%);
-    z-index: 74;
-    max-width: calc(100vw - 80px);
+    position: relative;
+    z-index: 30;
+    width: 100%;
+    margin: 0 0 14px;
     background: var(--te-chassis);
     border: 1px solid var(--border-default);
     border-top-color: var(--border-strong);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     padding: 7px 14px;
     display: flex;
     align-items: center;
-    gap: 12px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 14px;
     box-shadow:
         0 1px 0 var(--te-bevel) inset,
-        0 20px 50px rgba(0, 0, 0, 0.62);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
+        var(--shadow-card);
 }
 
 body.theme-light .te-dock {
     box-shadow:
         0 1px 0 rgba(255, 255, 255, 0.85) inset,
-        0 16px 38px rgba(17, 19, 23, 0.14);
+        0 6px 18px rgba(17, 19, 23, 0.06);
 }
 
 .te-dock-section {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
 }
 
 .te-dock-sep {
@@ -2466,11 +2461,11 @@ body.theme-light .te-knob-cap {
     box-shadow: 0 0 8px var(--te-orange-glow);
 }
 
-/* Date popover inside Dock */
+/* Date popover inside In-Flow Deck (opens cleanly downward) */
 .te-date-popover-wrap { position: relative; }
 .te-date-popover {
     position: absolute;
-    bottom: calc(100% + 12px);
+    top: calc(100% + 10px);
     right: 0;
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
@@ -2484,77 +2479,154 @@ body.theme-light .te-knob-cap {
     min-width: 260px;
 }
 
-/* 4. Split-View Draggable Pane Mode */
+/* Split-View Snap Layout Ratio Pads (replaces ugly drag bar) */
+.te-split-ratios {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: var(--te-recess);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    padding: 2px;
+}
+
+.te-ratio-btn {
+    background: transparent;
+    border: none;
+    border-radius: 2px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    padding: 3px 6px;
+    cursor: pointer;
+    letter-spacing: 0.03em;
+}
+
+.te-ratio-btn:hover { color: var(--text-primary); }
+.te-ratio-btn.active {
+    background: var(--bg-elevated);
+    color: var(--te-orange);
+    box-shadow: inset 0 -1.5px 0 var(--te-orange);
+}
+
+/* Tactile Pad & Stepper Controls (replacing generic HTML range drag sliders) */
+.te-pad-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.te-pad-btn {
+    flex: 1;
+    min-width: 38px;
+    padding: 4px 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--te-recess);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+    transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.te-pad-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+}
+
+.te-pad-btn.active {
+    color: var(--text-primary);
+    border-color: var(--te-orange);
+    background: var(--te-orange-soft);
+}
+
+.te-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--te-recess);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+}
+
+.te-step-btn {
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 2px;
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+}
+
+.te-step-btn:hover {
+    background: var(--bg-hover);
+    color: var(--te-orange);
+}
+
+.te-level-bar {
+    height: 3px;
+    width: 100%;
+    background: var(--te-recess);
+    border-radius: 2px;
+    overflow: hidden;
+    margin-top: 4px;
+}
+
+.te-level-fill {
+    height: 100%;
+    background: var(--te-orange);
+    transition: width 0.16s ease;
+}
+
+/* 4. Split-View Architectural Snap Layout (Zero Drag Bars) */
 .workspace-panels {
     display: block;
 }
 
-.split-divider {
-    display: none;
+.workspace.split-active {
+    max-width: 100%;
 }
 
 .workspace.split-active .workspace-panels {
     display: grid;
-    grid-template-columns: minmax(340px, var(--split-left, 56%)) 12px minmax(320px, 1fr);
+    grid-template-columns: minmax(340px, var(--split-left, 50%)) minmax(340px, 1fr);
     align-items: start;
-    gap: 0;
-}
-
-.workspace.split-active .split-divider {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    align-self: stretch;
-    cursor: col-resize;
-    user-select: none;
-    position: relative;
-}
-
-.workspace.split-active .split-divider::before {
-    content: "";
-    width: 2px;
-    height: 100%;
-    background: var(--border-default);
-    transition: background 0.15s ease;
-}
-
-.workspace.split-active .split-divider::after {
-    content: "";
-    position: sticky;
-    top: 50vh;
-    width: 6px;
-    height: 36px;
-    border-radius: 3px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-strong);
-    box-shadow: 0 0 0 1px var(--te-recess);
-}
-
-.workspace.split-active .split-divider:hover::before,
-.workspace.split-active .split-divider.dragging::before {
-    background: var(--te-orange);
-}
-
-.workspace.split-active .split-divider:hover::after,
-.workspace.split-active .split-divider.dragging::after {
-    border-color: var(--te-orange);
+    gap: 18px;
+    transition: grid-template-columns 0.2s ease;
 }
 
 .workspace.split-active .tab-panel.active {
     grid-column: 1;
     grid-row: 1;
     min-width: 0;
-    padding-right: 4px;
 }
 
 .workspace.split-active #panel-portfolio.split-pinned {
     display: block !important;
-    grid-column: 3;
+    grid-column: 2;
     grid-row: 1;
     min-width: 0;
-    padding-left: 4px;
+    padding-left: 18px;
+    border-left: 1px solid var(--border-subtle);
 }
 
+.workspace.split-active .tab-panel.active .span-8,
+.workspace.split-active .tab-panel.active .span-7,
+.workspace.split-active .tab-panel.active .span-6,
+.workspace.split-active .tab-panel.active .span-5,
+.workspace.split-active .tab-panel.active .span-4,
 .workspace.split-active #panel-portfolio.split-pinned .span-8,
 .workspace.split-active #panel-portfolio.split-pinned .span-7,
 .workspace.split-active #panel-portfolio.split-pinned .span-6,
@@ -2565,11 +2637,6 @@ body.theme-light .te-knob-cap {
 
 .workspace.split-active #panel-portfolio.split-pinned .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.workspace.split-active .tab-panel.active .span-8,
-.workspace.split-active .tab-panel.active .span-4 {
-    grid-column: span 12;
 }
 
 /* 5. Odometer / Split-Flap Mechanical Digit Rollup */
@@ -2640,26 +2707,25 @@ body.surface-guided .simple-lw-wrap {
     position: relative;
 }
 
-/* Responsive behavior for TE Rail + Floating Bottom Dock */
-@media (max-width: 1120px) {
-    .te-dock {
-        flex-wrap: wrap;
-        justify-content: center;
-        gap: 8px;
-        padding: 8px 10px;
-    }
+/* Responsive behavior for TE Rail + In-Flow Hardware Deck */
+@media (max-width: 1180px) {
     .te-dock-sep { display: none; }
 }
 
-@media (max-width: 860px) {
-    body.has-te-rail .topbar,
-    body.has-te-rail .pulse-tape,
-    body.has-te-rail .workspace,
-    body.has-te-rail .footer {
-        margin-left: 0;
+@media (max-width: 960px) {
+    .workspace.split-active .workspace-panels {
+        display: block;
     }
-    body.has-te-rail .footer {
-        padding-bottom: 16px;
+    .workspace.split-active #panel-portfolio.split-pinned {
+        padding-left: 0;
+        border-left: none;
+        margin-top: 16px;
+    }
+}
+
+@media (max-width: 860px) {
+    body.has-te-rail {
+        padding-left: 0;
     }
     .te-rail {
         position: static;
@@ -2678,17 +2744,4 @@ body.surface-guided .simple-lw-wrap {
     }
     .te-rail-spacer, .te-rail-divider { display: none; }
     .te-rail-btn::after { display: none; }
-    .te-dock {
-        position: static;
-        transform: none;
-        max-width: none;
-        margin: 10px 12px 0;
-    }
-    body.has-te-rail .workspace {
-        padding-bottom: 24px;
-    }
-    .workspace.split-active .workspace-panels {
-        display: block;
-    }
-    .workspace.split-active .split-divider { display: none; }
 }
