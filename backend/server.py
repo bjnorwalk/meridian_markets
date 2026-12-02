@@ -219,7 +219,7 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/api/health", "/health"):
-            self._send_json(200, {"status": "ok", "version": "10.2"})
+            self._send_json(200, {"status": "ok", "version": "11.0"})
         elif path == "/api/data/status":
             self._send_json(*api_service.handle_data_status())
         elif path == "/api/auth/me":
@@ -269,6 +269,12 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(st, {"error": err})
                 return
             self._send_json(*api_service.handle_portfolio_overview(params, workspace_id=ws_id))
+        elif path == "/api/portfolio/accounting":
+            st, ws_id, err = self._resolve_workspace("viewer")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_portfolio_accounting(params, workspace_id=ws_id))
         elif path == "/api/workspaces":
             self._send_json(*api_service.handle_list_workspaces())
         elif path == "/api/lineage":
@@ -444,6 +450,18 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(st, {"error": err})
                 return
             self._send_json(*api_service.handle_portfolio_rebalance(body, workspace_id=ws_id))
+        elif path == "/api/portfolio/transactions":
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_portfolio_add_transaction(body, workspace_id=ws_id))
+        elif path == "/api/portfolio/transactions/delete":
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_portfolio_delete_transaction(body, workspace_id=ws_id))
         elif path == "/api/drift":
             self._send_json(*api_service.handle_drift(body))
         elif path == "/api/factors":

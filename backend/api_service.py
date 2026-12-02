@@ -63,6 +63,7 @@ from model import (
 from options_lab import compute_vol_surface_analytics, run_tail_hedge_backtest
 from paper_trader import PaperTradingEngine
 from plugins import PLUGINS
+from portfolio_accounting import build_portfolio_accounting_report
 from portfolio_backtest import run_portfolio_backtest, run_robustness_audit
 from portfolio_manager import PortfolioManager
 from reports import generate_markdown_tear_sheet
@@ -1636,5 +1637,70 @@ def handle_portfolio_import_csv(body: Dict[str, Any], workspace_id: str = "defau
             "imported_count": len(imported),
             **ov,
         }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_accounting(params: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    """Phase 13: TWR/XIRR cash-flow accounting, ETF/Stock Overlap X-Ray & Tax-Loss Harvester."""
+    try:
+        st, ov = handle_portfolio_overview(params, workspace_id=workspace_id)
+        if st != 200:
+            return st, ov
+        pid = int((ov.get("portfolio") or {}).get("id") or 0)
+        txns = REGISTRY.portfolios.list_transactions(pid, workspace_id=workspace_id, limit=250)
+        st_rate = float(params.get("short_term_rate") or 0.24)
+        lt_rate = float(params.get("long_term_rate") or 0.15)
+        report = build_portfolio_accounting_report(
+            overview=ov,
+            transactions=txns,
+            short_term_rate=st_rate,
+            long_term_rate=lt_rate,
+        )
+        return 200, report
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_add_transaction(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    """Phase 13: Log a dated DEPOSIT / WITHDRAWAL / BUY / SELL / DIVIDEND ledger entry."""
+    try:
+        avail = _all_available_datasets()
+        pid = int(body.get("portfolio_id") or REGISTRY.portfolios.ensure_default_portfolio(avail, workspace_id=workspace_id))
+        tx = REGISTRY.portfolios.add_transaction(
+            portfolio_id=pid,
+            side=str(body.get("side") or "DEPOSIT"),
+            trade_date=str(body.get("trade_date") or ""),
+            amount=float(body.get("amount") or body.get("notional") or 0.0),
+            dataset_id=str(body.get("dataset_id") or "CASH"),
+            shares=float(body.get("shares") or 0.0),
+            price=float(body.get("price") or 0.0),
+            note=str(body.get("note") or ""),
+            apply_to_cash=bool(body.get("apply_to_cash", False)),
+            workspace_id=workspace_id,
+        )
+        st, report = handle_portfolio_accounting({**body, "portfolio_id": pid}, workspace_id=workspace_id)
+        if st != 200:
+            return st, report
+        return 200, {"transaction": tx, **report}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_delete_transaction(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    """Phase 13: Remove a logged cash-flow/trade ledger entry."""
+    try:
+        avail = _all_available_datasets()
+        pid = int(body.get("portfolio_id") or REGISTRY.portfolios.ensure_default_portfolio(avail, workspace_id=workspace_id))
+        tx_id = int(body.get("transaction_id") or 0)
+        if tx_id <= 0:
+            raise ValueError("transaction_id is required.")
+        deleted = REGISTRY.portfolios.delete_transaction(pid, tx_id, workspace_id=workspace_id)
+        if not deleted:
+            return 404, {"error": f"Transaction {tx_id} not found."}
+        st, report = handle_portfolio_accounting({**body, "portfolio_id": pid}, workspace_id=workspace_id)
+        if st != 200:
+            return st, report
+        return 200, {"deleted": True, "transaction_id": tx_id, **report}
     except ValueError as exc:
         return 400, {"error": str(exc)}

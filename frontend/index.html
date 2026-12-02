@@ -599,6 +599,123 @@
                     <div class="control-label">RECENT TRANSACTION BLOTTER (SQLITE)</div>
                     <div id="pv-blotter-list" class="record-list" style="max-height:190px"></div>
                 </article>
+
+                <!-- Phase 13: True Cash-Flow Accounting (TWR / XIRR) & Dated Ledger -->
+                <article class="panel span-12">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Cash-Flow Return Accounting (TWR vs. XIRR) &amp; Ledger</h2>
+                            <p class="panel-subtitle">Exact sub-period Time-Weighted Return vs. Money-Weighted XIRR (Newton-Raphson) isolating your deposit timing alpha</p>
+                        </div>
+                        <span class="badge mono" id="pv-xirr-badge">NPV resid &lt; 1e-6</span>
+                    </div>
+                    <div class="mc-kpi-strip" style="grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom:14px;">
+                        <div class="mini-kpi">
+                            <span class="mini-label">TIME-WEIGHTED (TWR)</span>
+                            <span class="mini-val mono" id="pv-twr-ann">--</span>
+                            <span class="mini-sub mono" id="pv-twr-cum">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">MONEY-WEIGHTED (XIRR)</span>
+                            <span class="mini-val mono" id="pv-xirr-ann">--</span>
+                            <span class="mini-sub mono" id="pv-xirr-flows">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">TIMING / BEHAVIOR GAP</span>
+                            <span class="mini-val mono" id="pv-behav-gap">--</span>
+                            <span class="mini-sub" id="pv-behav-note">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">HARVESTABLE TAX ALPHA</span>
+                            <span class="mini-val mono pos" id="pv-tlh-savings">--</span>
+                            <span class="mini-sub mono" id="pv-tlh-count">--</span>
+                        </div>
+                    </div>
+
+                    <form id="pv-tx-form" class="tx-inline-form">
+                        <select id="pv-tx-side" class="input-field mono" aria-label="Cash flow type">
+                            <option value="DEPOSIT">DEPOSIT</option>
+                            <option value="WITHDRAWAL">WITHDRAWAL</option>
+                            <option value="DIVIDEND">DIVIDEND</option>
+                            <option value="BUY">BUY LOT</option>
+                            <option value="SELL">SELL LOT</option>
+                        </select>
+                        <input type="date" id="pv-tx-date" class="input-field mono" required aria-label="Transaction date" />
+                        <input type="number" id="pv-tx-amount" class="input-field mono" min="1" step="any" placeholder="Amount ($)" required />
+                        <input type="text" id="pv-tx-note" class="input-field" placeholder="Note or ticker (e.g. Monthly DCA or QQQ dividend)" />
+                        <button type="submit" class="btn btn-primary btn-sm">Log Cash Flow</button>
+                    </form>
+
+                    <div class="table-scroll" style="max-height:210px">
+                        <table class="data-table" id="pv-tx-ledger-table">
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Type</th>
+                                    <th>Asset</th>
+                                    <th class="num">Amount</th>
+                                    <th>Note</th>
+                                    <th class="num">Remove</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </article>
+
+                <!-- Phase 13: ETF & Single-Stock Overlap X-Ray -->
+                <article class="panel span-6">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">ETF &amp; Stock Overlap X-Ray</h2>
+                            <p class="panel-subtitle">Look-through mega-cap duplication &amp; true sector weights across ETFs and stocks</p>
+                        </div>
+                        <span class="badge mono" id="pv-xray-grade">--</span>
+                    </div>
+                    <div id="pv-xray-alerts" class="record-list" style="max-height:135px;margin-bottom:12px"></div>
+                    <div class="control-label" style="margin-bottom:6px">LOOK-THROUGH SECTOR EXPOSURE</div>
+                    <div id="pv-xray-sectors" style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px"></div>
+                    <div class="control-label" style="margin-bottom:6px">TOP UNDERLYING CONSTITUENTS</div>
+                    <div class="table-scroll" style="max-height:190px">
+                        <table class="data-table" id="pv-xray-stocks-table">
+                            <thead>
+                                <tr>
+                                    <th>Underlying</th>
+                                    <th>Sector</th>
+                                    <th class="num">Effective %</th>
+                                    <th>Held Via</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </article>
+
+                <!-- Phase 13: Tax-Loss Harvesting Scanner & 30-Day Wash-Sale Guard -->
+                <article class="panel span-6">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Tax-Loss Harvesting &amp; 30-Day Wash-Sale Guard</h2>
+                            <p class="panel-subtitle" id="pv-tlh-summary">Scanning unrealized losses, ST/LT tax rates &amp; IRS-safe swap ETFs</p>
+                        </div>
+                        <span class="badge mono" id="pv-tlh-badge">24% ST / 15% LT</span>
+                    </div>
+                    <div class="table-scroll" style="max-height:360px">
+                        <table class="data-table" id="pv-tlh-table">
+                            <thead>
+                                <tr>
+                                    <th>Holding</th>
+                                    <th class="num">Loss</th>
+                                    <th>Term</th>
+                                    <th class="num">Est. Tax Save</th>
+                                    <th>Wash-Sale Status</th>
+                                    <th>IRS-Safe Swap</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </article>
             </div>
         </section>
 

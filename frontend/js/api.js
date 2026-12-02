@@ -124,6 +124,11 @@ export const importPortfolioCsv = (payload) => postJson("/api/portfolio/import-c
 export const fetchDataStatus = () => requestJson("/api/data/status");
 export const refreshLiveData = (forceRefresh = true) => postJson("/api/data/refresh", { force_refresh: forceRefresh });
 
+// Phase 13 (v11.0): Cash-Flow TWR/XIRR Accounting, ETF Overlap X-Ray & Tax-Loss Harvesting
+export const fetchPortfolioAccounting = (params) => requestJson(`/api/portfolio/accounting${buildQuery(params)}`);
+export const addPortfolioTransaction = (payload) => postJson("/api/portfolio/transactions", payload);
+export const deletePortfolioTransaction = (payload) => postJson("/api/portfolio/transactions/delete", payload);
+
 export function fmtPct(val, decimals = 2, signed = false) {
     if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";
     const pct = Number(val) * 100;

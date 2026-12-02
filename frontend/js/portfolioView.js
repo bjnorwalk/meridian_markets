@@ -599,6 +599,162 @@ export function renderRebalanceAndBlotter(data) {
     }
 }
 
+export function renderPortfolioAccounting(report, onDeleteTx = null) {
+    if (!report) return;
+    const txData = report.twr_xirr || {};
+    const xray = report.overlap_xray || {};
+    const tlh = report.tax_loss_harvesting || {};
+    const txns = report.transactions || [];
+
+    // 1. TWR vs XIRR & Tax Alpha Strip
+    const twrEl = document.getElementById("pv-twr-ann");
+    if (twrEl) {
+        twrEl.textContent = fmtPct(txData.twr_annualized, 2, true);
+        twrEl.className = `mini-val mono ${(txData.twr_annualized ?? 0) >= 0 ? "pos" : "neg"}`;
+    }
+    const twrCum = document.getElementById("pv-twr-cum");
+    if (twrCum) twrCum.textContent = `Cumulative ${fmtPct(txData.twr_cumulative, 1, true)} (${txData.window_days || 0}d)`;
+
+    const xirrEl = document.getElementById("pv-xirr-ann");
+    if (xirrEl) {
+        xirrEl.textContent = fmtPct(txData.xirr_annualized, 2, true);
+        xirrEl.className = `mini-val mono ${(txData.xirr_annualized ?? 0) >= 0 ? "pos" : "neg"}`;
+    }
+    const xirrFlows = document.getElementById("pv-xirr-flows");
+    if (xirrFlows) {
+        xirrFlows.textContent = `Net in ${fmtCurrency(txData.net_invested)} · Divs ${fmtCurrency(txData.dividends_received)}`;
+    }
+    const xirrBadge = document.getElementById("pv-xirr-badge");
+    if (xirrBadge) {
+        const resid = Number(txData.xirr_npv_residual ?? 0);
+        xirrBadge.textContent = `NPV resid ${resid < 1e-6 ? "< 1e-6 ✓" : resid.toExponential(1)}`;
+    }
+
+    const gapEl = document.getElementById("pv-behav-gap");
+    if (gapEl) {
+        gapEl.textContent = fmtPct(txData.behavior_gap, 2, true);
+        gapEl.className = `mini-val mono ${(txData.behavior_gap ?? 0) >= 0 ? "pos" : "neg"}`;
+    }
+    const gapNote = document.getElementById("pv-behav-note");
+    if (gapNote) gapNote.textContent = txData.behavior_note || "";
+
+    const tlhSav = document.getElementById("pv-tlh-savings");
+    if (tlhSav) setOdometerText(tlhSav, fmtCurrency(tlh.estimated_tax_savings || 0));
+    const tlhCnt = document.getElementById("pv-tlh-count");
+    if (tlhCnt) {
+        tlhCnt.textContent = `${tlh.clear_count || 0} clear · ${tlh.wash_sale_blocked_count || 0} wash-risk`;
+    }
+
+    // Default date on transaction form to as_of_date
+    const dateIn = document.getElementById("pv-tx-date");
+    if (dateIn && !dateIn.value && txData.as_of_date) dateIn.value = txData.as_of_date;
+
+    // 2. Transaction Ledger Table
+    const txBody = document.querySelector("#pv-tx-ledger-table tbody");
+    if (txBody) {
+        if (!txns.length) {
+            txBody.innerHTML = `<tr><td colspan="6" class="muted-sm">No dated cash flows logged yet. Add a DEPOSIT, WITHDRAWAL, or DIVIDEND above to see XIRR update live.</td></tr>`;
+        } else {
+            txBody.innerHTML = txns
+                .slice(0, 35)
+                .map((tx) => {
+                    const posSide = tx.side === "DEPOSIT" || tx.side === "BUY" || tx.side === "DIVIDEND";
+                    return `<tr>
+                        <td class="mono">${tx.trade_date}</td>
+                        <td class="mono ${posSide ? "pos" : "neg"}" style="font-weight:700">${tx.side}</td>
+                        <td class="mono">${(tx.dataset_id || "CASH").toUpperCase()}</td>
+                        <td class="num mono">${fmtExactCurrency(Math.abs(tx.notional || 0))}</td>
+                        <td class="muted-sm">${tx.note || ""}</td>
+                        <td class="num"><button type="button" class="btn btn-ghost btn-xs" data-del-tx="${tx.id}" title="Delete transaction">&times;</button></td>
+                    </tr>`;
+                })
+                .join("");
+            if (onDeleteTx) {
+                txBody.querySelectorAll("[data-del-tx]").forEach((btn) => {
+                    btn.addEventListener("click", () => onDeleteTx(Number(btn.getAttribute("data-del-tx"))));
+                });
+            }
+        }
+    }
+
+    // 3. ETF & Stock Overlap X-Ray
+    const gradeEl = document.getElementById("pv-xray-grade");
+    if (gradeEl) gradeEl.textContent = `${xray.overlap_grade || "Clean"} · ${xray.overlap_score ?? 0}/100`;
+
+    const alertBox = document.getElementById("pv-xray-alerts");
+    if (alertBox) {
+        const alerts = xray.duplicate_alerts || [];
+        alertBox.innerHTML = alerts.length
+            ? alerts
+                  .map(
+                      (a) =>
+                          `<div class="xray-alert-item"><span class="mono neu" style="font-weight:700">!</span><span>${a.message}</span></div>`
+                  )
+                  .join("")
+            : `<div class="muted-sm">No multi-holding single-stock duplication detected across current holdings.</div>`;
+    }
+
+    const secBox = document.getElementById("pv-xray-sectors");
+    if (secBox) {
+        const secs = xray.sector_breakdown || [];
+        secBox.innerHTML = secs
+            .slice(0, 8)
+            .map((s) => {
+                const pct = Math.max(0, Math.min(100, (s.weight || 0) * 100));
+                return `<div class="xray-sector-row">
+                    <span class="muted-sm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.sector}</span>
+                    <div class="xray-bar-track"><div class="xray-bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
+                    <span class="mono" style="text-align:right">${pct.toFixed(1)}%</span>
+                </div>`;
+            })
+            .join("");
+    }
+
+    const stBody = document.querySelector("#pv-xray-stocks-table tbody");
+    if (stBody) {
+        const stocks = xray.top_lookthrough_stocks || [];
+        stBody.innerHTML = stocks
+            .slice(0, 10)
+            .map((st) => {
+                const via = (st.sources || []).map((s) => s.holding_symbol).join(" + ");
+                return `<tr>
+                    <td><strong>${st.symbol}</strong> <span class="muted-sm">${st.name}</span></td>
+                    <td class="muted-sm">${st.sector}</td>
+                    <td class="num mono ${st.is_duplicated ? "neu" : ""}" style="font-weight:700">${fmtPct(st.effective_weight, 1)}</td>
+                    <td class="mono muted-sm" style="font-size:10.5px">${via}</td>
+                </tr>`;
+            })
+            .join("");
+    }
+
+    // 4. Tax-Loss Harvesting Scanner & Wash-Sale Guard
+    const tlhSum = document.getElementById("pv-tlh-summary");
+    if (tlhSum) tlhSum.textContent = tlh.summary || "";
+
+    const tlhBody = document.querySelector("#pv-tlh-table tbody");
+    if (tlhBody) {
+        const cands = tlh.candidates || [];
+        if (!cands.length) {
+            tlhBody.innerHTML = `<tr><td colspan="6" class="muted-sm">All holdings are currently above cost basis — zero harvestable tax losses right now.</td></tr>`;
+        } else {
+            tlhBody.innerHTML = cands
+                .map((c) => {
+                    const pillCls = c.wash_sale_risk ? "tlh-pill tlh-pill-wash" : "tlh-pill tlh-pill-clear";
+                    const pillTxt = c.wash_sale_risk ? `WASH RISK (${c.clear_date})` : "CLEAR";
+                    return `<tr>
+                        <td><strong>${c.symbol}</strong><div class="muted-sm" style="font-size:10px">${c.name}</div></td>
+                        <td class="num mono neg">${fmtExactCurrency(c.unrealized_loss)}<div class="muted-sm" style="font-size:10px">${fmtPct(c.unrealized_pct, 1, true)}</div></td>
+                        <td class="mono" style="font-size:10.5px">${c.tax_term}<div class="muted-sm" style="font-size:10px">${c.holding_days}d</div></td>
+                        <td class="num mono pos" style="font-weight:700">${fmtExactCurrency(c.estimated_tax_savings)}</td>
+                        <td title="${c.wash_sale_reason}"><span class="${pillCls}">${pillTxt}</span></td>
+                        <td title="${c.swap_rationale}"><span class="mono" style="font-weight:700">${c.swap_partner}</span></td>
+                    </tr>`;
+                })
+                .join("");
+        }
+    }
+}
+
 export function renderFullPortfolioView(data, viewOpts = {}, callbacks = {}) {
     renderPortfolioSelector(data.portfolios || [], data.portfolio?.id);
     renderPortfolioKpis(data);
