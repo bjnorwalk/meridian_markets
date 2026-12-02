@@ -29,12 +29,75 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 ToolRunner = Callable[[str, Dict[str, Any]], Tuple[int, Dict[str, Any]]]
 
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
-FALLBACK_GROQ_MODEL = "llama-3.1-8b-instant"
+FALLBACK_GROQ_MODELS = (
+    "llama-3.3-70b-versatile",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "llama-3.1-8b-instant",
+)
+_DISCOVERED_GROQ_MODEL: Tuple[float, str] = (0.0, "")
 
 
 def _groq_api_key() -> str:
     return (os.environ.get("GROQ_API_KEY") or "").strip().strip('"').strip("'")
+
+
+def _discover_groq_chat_model(api_key: str, timeout: float = 8.0) -> Optional[str]:
+    """Query Groq /v1/models to auto-select the best live chat model if static defaults are 404/deprecated."""
+    global _DISCOVERED_GROQ_MODEL
+    now = time.time()
+    if _DISCOVERED_GROQ_MODEL[1] and (now - _DISCOVERED_GROQ_MODEL[0]) < 21600.0:
+        return _DISCOVERED_GROQ_MODEL[1]
+
+    req = urllib.request.Request(
+        GROQ_MODELS_URL,
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 (compatible; RegimeQuantTerminal/13.5)",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = json.loads(resp.read().decode("utf-8", errors="replace"))
+        models = [
+            str(m.get("id") or "")
+            for m in (body.get("data") or [])
+            if isinstance(m, dict) and m.get("id") and m.get("active", True)
+        ]
+    except Exception:
+        return None
+
+    blocked = ("whisper", "tts", "guard", "safeguard", "embed", "rerank", "distil-whisper", "orpheus", "playai")
+    chat_models = [m for m in models if not any(b in m.lower() for b in blocked)]
+    if not chat_models:
+        return None
+
+    # Prefer well-known strong reasoning/chat models, else pick the largest Llama/Qwen/GPT model available
+    for pref in FALLBACK_GROQ_MODELS:
+        if pref in chat_models:
+            _DISCOVERED_GROQ_MODEL = (now, pref)
+            return pref
+    for kw in ("llama-4", "70b", "120b", "qwen", "gpt-oss", "llama-3", "gemma", "kimi"):
+        hit = next((m for m in chat_models if kw in m.lower()), None)
+        if hit:
+            _DISCOVERED_GROQ_MODEL = (now, hit)
+            return hit
+    _DISCOVERED_GROQ_MODEL = (now, chat_models[0])
+    return chat_models[0]
+
+
+def _candidate_groq_models(primary: str, api_key: str) -> List[str]:
+    out: List[str] = []
+    cached = _DISCOVERED_GROQ_MODEL[1]
+    for m in (cached, primary, *FALLBACK_GROQ_MODELS):
+        if m and m not in out:
+            out.append(m)
+    return out
 
 
 def _sanitize_groq_error(exc: Exception) -> str:
@@ -411,10 +474,19 @@ def _call_groq_sync(
     model: str,
     timeout: float = 18.0,
 ) -> Tuple[str, str]:
-    """Call Groq Chat Completions API (non-streaming) with automatic model fallback."""
-    models_to_try = [model] + ([FALLBACK_GROQ_MODEL] if model != FALLBACK_GROQ_MODEL else [])
+    """Call Groq Chat Completions API (non-streaming) with automatic fallback & live /v1/models discovery."""
+    models_to_try = _candidate_groq_models(model, api_key)
+    tried = set()
     last_reason = "Groq completion failed."
-    for mdl in models_to_try:
+    discovered_checked = False
+
+    idx = 0
+    while idx < len(models_to_try):
+        mdl = models_to_try[idx]
+        idx += 1
+        if mdl in tried:
+            continue
+        tried.add(mdl)
         payload = json.dumps(
             {
                 "model": mdl,
@@ -445,6 +517,11 @@ def _call_groq_sync(
                     return content, str(body.get("model") or mdl)
         except Exception as exc:
             last_reason = _sanitize_groq_error(exc)
+            if not discovered_checked and ("404" in last_reason or "model" in last_reason.lower()):
+                discovered_checked = True
+                live_mdl = _discover_groq_chat_model(api_key)
+                if live_mdl and live_mdl not in tried:
+                    models_to_try.insert(idx, live_mdl)
             continue
     raise RuntimeError(last_reason)
 
@@ -455,10 +532,19 @@ def _stream_groq_deltas(
     model: str,
     timeout: float = 25.0,
 ) -> Iterator[Tuple[str, str]]:
-    """Yield (delta_text, resolved_model) chunks live from Groq SSE Chat Completions."""
-    models_to_try = [model] + ([FALLBACK_GROQ_MODEL] if model != FALLBACK_GROQ_MODEL else [])
+    """Yield (delta_text, resolved_model) chunks live from Groq SSE with auto /v1/models discovery."""
+    models_to_try = _candidate_groq_models(model, api_key)
+    tried = set()
     last_reason = "Groq streaming failed."
-    for mdl in models_to_try:
+    discovered_checked = False
+
+    idx = 0
+    while idx < len(models_to_try):
+        mdl = models_to_try[idx]
+        idx += 1
+        if mdl in tried:
+            continue
+        tried.add(mdl)
         payload = json.dumps(
             {
                 "model": mdl,
@@ -504,6 +590,11 @@ def _stream_groq_deltas(
                     return
         except Exception as exc:
             last_reason = _sanitize_groq_error(exc)
+            if not discovered_checked and ("404" in last_reason or "model" in last_reason.lower()):
+                discovered_checked = True
+                live_mdl = _discover_groq_chat_model(api_key)
+                if live_mdl and live_mdl not in tried:
+                    models_to_try.insert(idx, live_mdl)
             continue
     raise RuntimeError(last_reason)
 
