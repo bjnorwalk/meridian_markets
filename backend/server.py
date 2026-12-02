@@ -33,6 +33,7 @@ FRONTEND_DIR = os.path.abspath(os.path.join(BACKEND_DIR, "..", "frontend"))
 
 import api_service  # noqa: E402
 from briefings_and_shares import DailyBriefingScheduler  # noqa: E402
+from db_adapter import get_database_status  # noqa: E402
 from openapi_spec import get_api_docs_html, get_openapi_spec  # noqa: E402
 
 
@@ -40,6 +41,7 @@ mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/javascript", ".mjs")
 mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("image/svg+xml", ".svg")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 
 def _query_to_dict(query_string: str) -> Dict[str, Any]:
@@ -190,9 +192,11 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             return
 
         ctype, _ = mimetypes.guess_type(target)
-        if not ctype:
+        if rel == "manifest.json":
+            ctype = "application/manifest+json; charset=utf-8"
+        elif not ctype:
             ctype = "application/octet-stream"
-        if ctype.startswith("text/") or ctype == "application/javascript":
+        elif ctype.startswith("text/") or ctype == "application/javascript":
             ctype = f"{ctype}; charset=utf-8"
 
         try:
@@ -202,6 +206,8 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-cache")
+            if rel == "sw.js":
+                self.send_header("Service-Worker-Allowed", "/")
             self.end_headers()
             self.wfile.write(data)
         except OSError as exc:
@@ -250,7 +256,14 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/api/health", "/health"):
-            self._send_json(200, {"status": "ok", "version": "12.5"})
+            self._send_json(
+                200,
+                {
+                    "status": "ok",
+                    "version": "13.0",
+                    "database": get_database_status(api_service.REGISTRY.db_target),
+                },
+            )
         elif path == "/api/data/status":
             self._send_json(*api_service.handle_data_status())
         elif path == "/api/quotes/live":
@@ -620,7 +633,9 @@ def run(host: str = "127.0.0.1", port: int | None = None) -> None:
     listen_host = os.environ.get("HOST", host)
     # Hydrate real core market series (SP500, QQQ, TLT, GLD, VIX, VIX3M) from Alpaca/Yahoo before serving
     hyd = api_service.REGISTRY.hydrate_live_core_datasets(force_refresh=False)
-    print(f"[REGIME v12.5] Hydrated {hyd.get('count', 0)} live core market series: {hyd.get('hydrated', [])}")
+    db_info = get_database_status(api_service.REGISTRY.db_target)
+    print(f"[REGIME v13.0] Database engine: {db_info['engine']} (shared persistent cache enabled)")
+    print(f"[REGIME v13.0] Hydrated {hyd.get('count', 0)} live core market series: {hyd.get('hydrated', [])}")
     # Pre-warm FRED Macro Regime Pack (T10Y2Y, BAMLH0A0HYM2, DGS10, DTWEXBGS) asynchronously
     threading.Thread(
         target=lambda: api_service.REGISTRY.realtime.get_fred_macro_snapshot(force_refresh=False, allow_network=True),
@@ -631,7 +646,7 @@ def run(host: str = "127.0.0.1", port: int | None = None) -> None:
     scheduler = DailyBriefingScheduler(api_service.run_scheduled_eod_briefings, utc_hour=eod_hour)
     scheduler.start()
     httpd = ThreadingHTTPServer((listen_host, listen_port), QuantDashboardHandler)
-    print(f"REGIME Quant Terminal v12.5 running at http://{listen_host}:{listen_port} (EOD scheduler @{eod_hour:02d}:00 UTC)")
+    print(f"REGIME Quant Terminal v13.0 running at http://{listen_host}:{listen_port} (EOD scheduler @{eod_hour:02d}:00 UTC)")
     print(f"Guided Investor View: http://{listen_host}:{listen_port}/simple")
     print(f"OpenAPI Docs: http://{listen_host}:{listen_port}/api/docs")
     print(f"Serving frontend from: {FRONTEND_DIR}")

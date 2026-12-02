@@ -2,3 +2,4 @@ Flask
 flask-cors
 numpy
 pandas
+psycopg[binary]

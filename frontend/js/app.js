@@ -77,6 +77,7 @@ import {
     hydrateMarketIntelStrip,
     startLiveQuoteStream,
 } from "./liveQuotes.js";
+import { initPwa } from "./pwa.js";
 import {
     appendCopilotTurn,
     renderDriftPanel,
@@ -2787,6 +2788,7 @@ function wireEvents() {
 document.addEventListener("DOMContentLoaded", () => {
     const savedTheme = localStorage.getItem("regime_theme") || "dark";
     applyTheme(savedTheme, false);
+    initPwa();
     hydrateFromUrl();
     wireEvents();
     checkAndRenderSharedSnapshot();

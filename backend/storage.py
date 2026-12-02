@@ -18,6 +18,8 @@ import threading
 import time
 from typing import Any, Dict, Iterator, List, Optional
 
+from db_adapter import ensure_sqlite_parent_dir, open_database
+
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS datasets (
@@ -73,23 +75,14 @@ class TerminalStorage:
 
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
-        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+        ensure_sqlite_parent_dir(db_path)
         self._lock = threading.RLock()
         self._init_db()
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        try:
+    def _connect(self) -> Iterator[Any]:
+        with open_database(self.db_path) as conn:
             yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
 
     def _init_db(self) -> None:
         with self._lock:
