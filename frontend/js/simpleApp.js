@@ -14,6 +14,7 @@ import {
     executePortfolioRebalance,
     fetchAuthMe,
     fetchLiveTicker,
+    fetchPortfolioAccounting,
     fetchPortfolioCrashTest,
     fetchPortfolioDcaPlan,
     fetchPortfolioOverview,
@@ -486,13 +487,88 @@ async function refreshPulse() {
 
 async function refreshPortfolioAndCrash() {
     try {
-        const [pf, cr] = await Promise.all([
+        const [pf, cr, acct] = await Promise.all([
             fetchPortfolioOverview({ dataset: sState.dataset, regime_mode: "returns_3" }),
             fetchPortfolioCrashTest({ dataset: sState.dataset, regime_mode: "returns_3" }),
+            fetchPortfolioAccounting({ dataset: sState.dataset, regime_mode: "returns_3" }).catch(() => null),
         ]);
         renderSimplePortfolio(pf, cr);
+        if (acct) renderSimpleAccounting(acct);
     } catch (err) {
         showToast(`Portfolio error: ${err.message}`, "error");
+    }
+}
+
+function renderSimpleAccounting(acct) {
+    const xray = acct.overlap_xray || {};
+    const tx = acct.twr_xirr || {};
+    const tlh = acct.tax_loss_harvesting || {};
+
+    const gradeEl = document.getElementById("sp-xray-grade");
+    if (gradeEl) gradeEl.textContent = `${xray.overlap_grade || "Clean"} · ${xray.overlap_score ?? 0}/100`;
+
+    const alertsEl = document.getElementById("sp-xray-alerts");
+    if (alertsEl) {
+        const alerts = xray.duplicate_alerts || [];
+        alertsEl.innerHTML = alerts.length
+            ? alerts
+                  .slice(0, 4)
+                  .map((a) => `<div class="xray-alert-item"><span class="mono neu" style="font-weight:700">!</span><span>${a.message}</span></div>`)
+                  .join("")
+            : `<div class="muted-sm">No hidden single-stock overlap detected across your holdings.</div>`;
+    }
+
+    const secEl = document.getElementById("sp-xray-sectors");
+    if (secEl) {
+        secEl.innerHTML = (xray.sector_breakdown || [])
+            .slice(0, 6)
+            .map((s) => {
+                const pct = Math.max(0, Math.min(100, (s.weight || 0) * 100));
+                return `<div class="xray-sector-row">
+                    <span class="muted-sm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.sector}</span>
+                    <div class="xray-bar-track"><div class="xray-bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
+                    <span class="mono" style="text-align:right">${pct.toFixed(1)}%</span>
+                </div>`;
+            })
+            .join("");
+    }
+
+    const twrEl = document.getElementById("sp-twr-val");
+    if (twrEl) {
+        twrEl.textContent = fmtPct(tx.twr_annualized, 1, true);
+        twrEl.className = `mini-val mono ${(tx.twr_annualized ?? 0) >= 0 ? "pos" : "neg"}`;
+    }
+    const xirrEl = document.getElementById("sp-xirr-val");
+    if (xirrEl) {
+        xirrEl.textContent = fmtPct(tx.xirr_annualized, 1, true);
+        xirrEl.className = `mini-val mono ${(tx.xirr_annualized ?? 0) >= 0 ? "pos" : "neg"}`;
+    }
+    const savEl = document.getElementById("sp-tlh-savings");
+    if (savEl) setOdometerText(savEl, fmtCurrency(tlh.estimated_tax_savings || 0));
+    const cntEl = document.getElementById("sp-tlh-count");
+    if (cntEl) cntEl.textContent = `${tlh.clear_count || 0} ready · ${tlh.wash_sale_blocked_count || 0} wash-risk`;
+
+    const listEl = document.getElementById("sp-tlh-list");
+    if (listEl) {
+        const cands = tlh.candidates || [];
+        listEl.innerHTML = cands.length
+            ? cands
+                  .map((c) => {
+                      const cls = c.wash_sale_risk ? "tlh-pill tlh-pill-wash" : "tlh-pill tlh-pill-clear";
+                      const lbl = c.wash_sale_risk ? `WASH RISK (${c.clear_date})` : "CLEAR TO HARVEST";
+                      return `<div class="record-item">
+                          <div>
+                              <strong>${c.symbol}</strong> <span class="muted-sm">(${c.name})</span>
+                              <div class="muted-sm" style="font-size:11px">Swap idea: <strong>${c.swap_partner}</strong> · ${c.tax_term}</div>
+                          </div>
+                          <div style="text-align:right">
+                              <div class="mono pos" style="font-weight:700">Save ${fmtCurrency(c.estimated_tax_savings)}</div>
+                              <span class="${cls}">${lbl}</span>
+                          </div>
+                      </div>`;
+                  })
+                  .join("")
+            : `<div class="muted-sm">${tlh.summary || "All holdings are above cost basis — no tax-loss harvesting needed right now."}</div>`;
     }
 }
 

@@ -265,6 +265,123 @@ class PortfolioManager:
                 out["transactions"] = [dict(t) for t in txns]
                 return out
 
+    def list_transactions(
+        self,
+        portfolio_id: int,
+        workspace_id: str = "default",
+        limit: int = 250,
+    ) -> List[Dict[str, Any]]:
+        """Return chronological (newest first) cash-flow & trade transactions."""
+        self.get_portfolio_raw(portfolio_id, workspace_id=workspace_id)
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM portfolio_transactions
+                    WHERE portfolio_id = ?
+                    ORDER BY trade_date DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (int(portfolio_id), int(max(1, min(limit, 1000)))),
+                ).fetchall()
+                return [dict(r) for r in rows]
+
+    def add_transaction(
+        self,
+        portfolio_id: int,
+        side: str,
+        trade_date: str,
+        amount: float,
+        dataset_id: str = "CASH",
+        shares: float = 0.0,
+        price: float = 0.0,
+        note: str = "",
+        apply_to_cash: bool = False,
+        workspace_id: str = "default",
+    ) -> Dict[str, Any]:
+        """Persist a dated cash-flow or trade ledger entry (DEPOSIT, WITHDRAWAL, BUY, SELL, DIVIDEND)."""
+        pf = self.get_portfolio_raw(portfolio_id, workspace_id=workspace_id)
+        clean_side = str(side or "").strip().upper()
+        if clean_side not in ("DEPOSIT", "WITHDRAWAL", "BUY", "SELL", "DIVIDEND"):
+            raise ValueError("side must be one of DEPOSIT, WITHDRAWAL, BUY, SELL, DIVIDEND.")
+
+        clean_date = str(trade_date or "").strip()[:10]
+        try:
+            pd.Timestamp(clean_date)
+        except Exception as exc:
+            raise ValueError("trade_date must be a valid YYYY-MM-DD date.") from exc
+
+        sh = max(0.0, _safe_float(shares, 0.0))
+        px = max(0.0, _safe_float(price, 0.0))
+        notional = abs(_safe_float(amount, 0.0))
+        if notional <= 0.0 and sh > 0.0 and px > 0.0:
+            notional = round(sh * px, 2)
+        if notional <= 0.0:
+            raise ValueError("Transaction amount must be positive.")
+
+        clean_ds = str(dataset_id or "CASH").strip() or "CASH"
+        if clean_side in ("DEPOSIT", "WITHDRAWAL"):
+            clean_ds = "CASH"
+            sh = 0.0
+            px = 1.0
+        clean_note = str(note or "").strip()[:180]
+        now = time.time()
+
+        with self._lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO portfolio_transactions
+                    (portfolio_id, trade_date, dataset_id, side, shares, price, notional, note, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        int(portfolio_id),
+                        clean_date,
+                        clean_ds,
+                        clean_side,
+                        round(sh, 6),
+                        round(px, 6),
+                        round(notional, 2),
+                        clean_note,
+                        now,
+                    ),
+                )
+                tx_id = int(cur.lastrowid)
+                if apply_to_cash:
+                    cur_cash = float(pf.get("cash", 0.0))
+                    if clean_side in ("DEPOSIT", "DIVIDEND", "SELL"):
+                        next_cash = round(cur_cash + notional, 2)
+                    elif clean_side in ("WITHDRAWAL", "BUY"):
+                        next_cash = round(max(0.0, cur_cash - notional), 2)
+                    else:
+                        next_cash = cur_cash
+                    conn.execute(
+                        "UPDATE user_portfolios SET cash = ?, updated_at = ? WHERE id = ?",
+                        (next_cash, now, int(portfolio_id)),
+                    )
+                row = conn.execute(
+                    "SELECT * FROM portfolio_transactions WHERE id = ?",
+                    (tx_id,),
+                ).fetchone()
+                return dict(row)
+
+    def delete_transaction(
+        self,
+        portfolio_id: int,
+        transaction_id: int,
+        workspace_id: str = "default",
+    ) -> bool:
+        """Delete a ledger entry after confirming portfolio belongs to workspace."""
+        self.get_portfolio_raw(portfolio_id, workspace_id=workspace_id)
+        with self._lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    "DELETE FROM portfolio_transactions WHERE id = ? AND portfolio_id = ?",
+                    (int(transaction_id), int(portfolio_id)),
+                )
+                return cur.rowcount > 0
+
     def update_portfolio_settings(
         self,
         portfolio_id: int,

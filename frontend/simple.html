@@ -247,6 +247,48 @@
                     </div>
                 </article>
 
+                <!-- Phase 13: Plain-English Overlap X-Ray & Tax-Loss Savings -->
+                <article class="panel span-6">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Hidden ETF &amp; Stock Overlap X-Ray</h2>
+                            <p class="panel-subtitle">Checks if your ETFs and individual stocks secretly double-up on the same companies</p>
+                        </div>
+                        <span class="badge mono" id="sp-xray-grade">--</span>
+                    </div>
+                    <div id="sp-xray-alerts" class="record-list" style="max-height:140px;margin-bottom:12px"></div>
+                    <div class="control-label" style="margin-bottom:6px">TRUE LOOK-THROUGH SECTORS</div>
+                    <div id="sp-xray-sectors" style="display:flex;flex-direction:column;gap:6px"></div>
+                </article>
+
+                <article class="panel span-6">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">True Personal Return &amp; Tax Savings</h2>
+                            <p class="panel-subtitle">Compares market return (TWR) vs. your personal cash-flow return (XIRR) &amp; scans tax losses</p>
+                        </div>
+                        <span class="badge mono" id="sp-tlh-badge">30-Day Wash Guard</span>
+                    </div>
+                    <div class="mc-kpi-strip" style="grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom:12px;">
+                        <div class="mini-kpi">
+                            <span class="mini-label">MARKET RETURN</span>
+                            <span class="mini-val mono" id="sp-twr-val">--</span>
+                            <span class="mini-sub">Annualized TWR</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">YOUR RETURN</span>
+                            <span class="mini-val mono" id="sp-xirr-val">--</span>
+                            <span class="mini-sub">Personal XIRR</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">TAX SAVINGS</span>
+                            <span class="mini-val mono pos" id="sp-tlh-savings">--</span>
+                            <span class="mini-sub" id="sp-tlh-count">--</span>
+                        </div>
+                    </div>
+                    <div id="sp-tlh-list" class="record-list" style="max-height:175px"></div>
+                </article>
+
                 <!-- Historical Crash Test Cards -->
                 <article class="panel span-12">
                     <div class="panel-header">

@@ -13,6 +13,7 @@
  */
 
 import {
+    addPortfolioTransaction,
     applyPortfolioTemplate,
     askCopilot,
     createAlertRule,
@@ -21,6 +22,7 @@ import {
     createUserPortfolio,
     deleteAlertRule,
     deleteExperiment,
+    deletePortfolioTransaction,
     deleteUserPortfolio,
     evaluateAlerts,
     executePortfolioRebalance,
@@ -42,6 +44,7 @@ import {
     fetchOptionsHedge,
     fetchPaperPortfolios,
     fetchPlugins,
+    fetchPortfolioAccounting,
     fetchPortfolioBacktest,
     fetchPortfolioOverview,
     fetchPredict,
@@ -106,6 +109,7 @@ import {
 } from "./portfolioAndStress.js";
 import {
     renderFullPortfolioView,
+    renderPortfolioAccounting,
     renderPortfolioAllocationDonut,
     renderPortfolioAssetOptions,
     renderPortfolioEquityChart,
@@ -1135,6 +1139,32 @@ function getPortfolioViewCallbacks() {
     };
 }
 
+async function refreshPortfolioAccounting() {
+    try {
+        const rep = await fetchPortfolioAccounting({
+            ...getModelParams(),
+            portfolio_id: state.activePortfolioId || "",
+            target_engine: state.pvTargetEngine || "",
+        });
+        renderPortfolioAccounting(rep, async (txId) => {
+            try {
+                const updated = await deletePortfolioTransaction({
+                    ...getModelParams(),
+                    portfolio_id: state.activePortfolioId || "",
+                    transaction_id: txId,
+                });
+                renderPortfolioAccounting(updated, null);
+                await refreshPortfolioAccounting();
+                showToast("Removed cash-flow transaction and recomputed XIRR.", "info");
+            } catch (err) {
+                showToast(`Delete transaction failed: ${err.message}`, "error");
+            }
+        });
+    } catch (err) {
+        showToast(`Accounting X-Ray error: ${err.message}`, "error");
+    }
+}
+
 async function runPortfolioView() {
     try {
         const res = await fetchPortfolioOverview({
@@ -1149,6 +1179,7 @@ async function runPortfolioView() {
             { equityView: state.pvEquityView, allocView: state.pvAllocView },
             getPortfolioViewCallbacks()
         );
+        await refreshPortfolioAccounting();
     } catch (err) {
         showToast(`Portfolio view error: ${err.message}`, "error");
     }
@@ -2380,6 +2411,38 @@ function wireEvents() {
             if (btn && state.lastPortfolioView) {
                 btn.disabled = (state.lastPortfolioView.rebalance_ticket?.order_count || 0) === 0;
             }
+            await refreshPortfolioAccounting();
+        }
+    });
+
+    // Phase 13: Cash-Flow Transaction Ledger Form (live XIRR + Wash-Sale recompute)
+    document.getElementById("pv-tx-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const side = document.getElementById("pv-tx-side")?.value || "DEPOSIT";
+        const tradeDate = document.getElementById("pv-tx-date")?.value || "";
+        const amount = parseFloat(document.getElementById("pv-tx-amount")?.value || "0");
+        const note = document.getElementById("pv-tx-note")?.value.trim() || "";
+        if (!tradeDate || Number.isNaN(amount) || amount <= 0) {
+            showToast("Enter a valid date and positive dollar amount.", "error");
+            return;
+        }
+        try {
+            const dsGuess = side === "BUY" || side === "SELL" ? state.dataset : "CASH";
+            await addPortfolioTransaction({
+                ...getModelParams(),
+                portfolio_id: state.activePortfolioId || "",
+                side,
+                trade_date: tradeDate,
+                amount,
+                dataset_id: dsGuess,
+                note,
+            });
+            document.getElementById("pv-tx-amount").value = "";
+            document.getElementById("pv-tx-note").value = "";
+            await refreshPortfolioAccounting();
+            showToast(`Logged ${side} (${fmtCurrency(amount)}) on ${tradeDate} — XIRR & Wash-Sale updated.`, "success");
+        } catch (err) {
+            showToast(`Log transaction failed: ${err.message}`, "error");
         }
     });
 
