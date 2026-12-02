@@ -116,6 +116,7 @@ import { RegimeFluidShader } from "./regimeShader.js";
 import {
     isSfxEnabled,
     mountRotaryEncoder,
+    playDetentClick,
     playSwitchClick,
     setOdometerText,
     setSfxEnabled,
@@ -552,26 +553,55 @@ function syncBacktestSliders(data) {
     });
     state.btWeights = nextWeights;
 
+    const presets = [0, 25, 50, 75, 100];
     container.innerHTML = states
         .map((st) => {
             const pctVal = Math.round((state.btWeights[st.name] ?? 0.5) * 100);
-            return `<div class="weight-slider-row">
+            const padHtml = presets
+                .map(
+                    (p) =>
+                        `<button type="button" class="te-pad-btn ${pctVal === p ? "active" : ""}" data-wp-state="${st.name}" data-wp-val="${p}">${p}%</button>`
+                )
+                .join("");
+            return `<div class="weight-slider-row" data-weight-row="${st.name}">
                 <div class="weight-slider-head">
                     <span class="regime-chip"><span class="regime-dot" style="background:${st.color}"></span>${st.name}</span>
-                    <span class="mono" data-weight-readout="${st.name}">${pctVal}%</span>
+                    <div class="te-stepper">
+                        <button type="button" class="te-step-btn" data-ws-state="${st.name}" data-ws-delta="-5" aria-label="Decrease ${st.name} weight">&minus;</button>
+                        <span class="mono" data-weight-readout="${st.name}" style="padding:0 5px;font-size:11px">${pctVal}%</span>
+                        <button type="button" class="te-step-btn" data-ws-state="${st.name}" data-ws-delta="5" aria-label="Increase ${st.name} weight">+</button>
+                    </div>
                 </div>
-                <input type="range" min="0" max="100" step="5" value="${pctVal}" data-weight-state="${st.name}" />
+                <div class="te-pad-row">${padHtml}</div>
+                <div class="te-level-bar"><div class="te-level-fill" data-weight-bar="${st.name}" style="width:${pctVal}%;background:${st.color}"></div></div>
             </div>`;
         })
         .join("");
 
-    container.querySelectorAll("input[data-weight-state]").forEach((slider) => {
-        slider.addEventListener("input", (e) => {
-            const name = e.target.getAttribute("data-weight-state");
-            const pct = Number(e.target.value);
-            state.btWeights[name] = pct / 100;
-            const readout = container.querySelector(`[data-weight-readout="${CSS.escape(name)}"]`);
-            if (readout) readout.textContent = `${pct}%`;
+    const updateWeight = (name, nextPct) => {
+        const clamped = Math.max(0, Math.min(100, Math.round(nextPct)));
+        state.btWeights[name] = clamped / 100;
+        const esc = CSS.escape(name);
+        const readout = container.querySelector(`[data-weight-readout="${esc}"]`);
+        const bar = container.querySelector(`[data-weight-bar="${esc}"]`);
+        if (readout) readout.textContent = `${clamped}%`;
+        if (bar) bar.style.width = `${clamped}%`;
+        container.querySelectorAll(`[data-wp-state="${esc}"]`).forEach((b) => {
+            b.classList.toggle("active", Number(b.getAttribute("data-wp-val")) === clamped);
+        });
+        playDetentClick(1350 + clamped * 5);
+    };
+
+    container.querySelectorAll("[data-wp-state]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            updateWeight(btn.getAttribute("data-wp-state"), Number(btn.getAttribute("data-wp-val")));
+        });
+    });
+    container.querySelectorAll("[data-ws-state]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const name = btn.getAttribute("data-ws-state");
+            const delta = Number(btn.getAttribute("data-ws-delta"));
+            updateWeight(name, Math.round((state.btWeights[name] ?? 0.5) * 100) + delta);
         });
     });
 }
@@ -1139,6 +1169,7 @@ function setSplitView(enabled) {
     pfPanel?.classList.toggle("split-pinned", state.splitView);
     dockBtn?.classList.toggle("active", state.splitView);
     railBtn?.classList.toggle("is-on", state.splitView);
+    document.getElementById("split-ratio-group")?.classList.toggle("hidden", !state.splitView);
 
     if (state.splitView && state.dashboard && !state.lastPortfolioView) {
         runPortfolioView();
@@ -1928,32 +1959,19 @@ function wireEvents() {
     document.getElementById("dock-split-btn")?.addEventListener("click", toggleSplit);
     document.getElementById("rail-split-btn")?.addEventListener("click", toggleSplit);
 
-    // Draggable Split-View divider
-    const splitDiv = document.getElementById("split-divider");
+    // Split-View Architectural Snap Layout Ratio Pads (50:50 / 60:40 / 40:60 — zero drag bars)
     const splitGrid = document.getElementById("workspace-panels");
-    if (splitDiv && splitGrid) {
-        let draggingSplit = false;
-        splitDiv.addEventListener("pointerdown", (e) => {
-            draggingSplit = true;
-            splitDiv.classList.add("dragging");
-            splitDiv.setPointerCapture?.(e.pointerId);
-            e.preventDefault();
+    document.querySelectorAll("#split-ratio-group .te-ratio-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            playSwitchClick();
+            const ratio = btn.getAttribute("data-split-ratio") || "50%";
+            document.querySelectorAll("#split-ratio-group .te-ratio-btn").forEach((b) => b.classList.toggle("active", b === btn));
+            if (splitGrid) splitGrid.style.setProperty("--split-left", ratio);
+            if (state.dashboard && state.activeTab === "overview") {
+                window.requestAnimationFrame(() => renderHeroStage(state.dashboard));
+            }
         });
-        splitDiv.addEventListener("pointermove", (e) => {
-            if (!draggingSplit) return;
-            const rect = splitGrid.getBoundingClientRect();
-            const pct = Math.max(34, Math.min(72, ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100));
-            splitGrid.style.setProperty("--split-left", `${pct.toFixed(1)}%`);
-        });
-        const stopSplit = () => {
-            if (!draggingSplit) return;
-            draggingSplit = false;
-            splitDiv.classList.remove("dragging");
-            if (state.dashboard && state.activeTab === "overview") renderHeroStage(state.dashboard);
-        };
-        splitDiv.addEventListener("pointerup", stopSplit);
-        splitDiv.addEventListener("pointercancel", stopSplit);
-    }
+    });
 
     // Dock Custom Dates Popover
     const dateWrap = document.getElementById("dock-date-wrap");
@@ -2330,9 +2348,13 @@ function wireEvents() {
         runCrossMarket();
     });
     document.getElementById("run-crossmarket-btn").addEventListener("click", runCrossMarket);
-    document.getElementById("cm-macro-slider").addEventListener("input", (e) => {
-        const z = parseFloat(e.target.value) || 0.0;
+    const applyMacroZ = (z) => {
+        const inp = document.getElementById("cm-macro-slider");
+        if (inp) inp.value = z.toFixed(1);
         document.getElementById("cm-z-badge").textContent = `z = ${z >= 0 ? "+" : ""}${z.toFixed(1)}σ`;
+        document.querySelectorAll("#cm-macro-pads [data-macro-z]").forEach((b) => {
+            b.classList.toggle("active", Math.abs(parseFloat(b.getAttribute("data-macro-z")) - z) < 0.05);
+        });
         if (state.lastMacro) {
             renderMacroTransitionMatrix(
                 document.getElementById("cm-macro-matrix"),
@@ -2341,6 +2363,13 @@ function wireEvents() {
                 z
             );
         }
+    };
+    document.querySelectorAll("#cm-macro-pads [data-macro-z]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const z = parseFloat(btn.getAttribute("data-macro-z")) || 0.0;
+            playDetentClick(1450 + z * 120);
+            applyMacroZ(z);
+        });
     });
 
     const exportJson = () => {

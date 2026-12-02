@@ -278,16 +278,38 @@
                         <div class="field">
                             <div class="control-label-row">
                                 <label for="dca-monthly">Monthly Contribution</label>
-                                <span class="mono" id="dca-monthly-readout">$500 / mo</span>
+                                <div class="te-stepper">
+                                    <button type="button" class="te-step-btn" id="dca-monthly-dec" aria-label="Decrease monthly contribution">&minus;</button>
+                                    <span class="mono" id="dca-monthly-readout" style="padding:0 6px;font-size:11.5px">$500 / mo</span>
+                                    <button type="button" class="te-step-btn" id="dca-monthly-inc" aria-label="Increase monthly contribution">+</button>
+                                </div>
                             </div>
-                            <input type="range" id="dca-monthly" min="0" max="5000" step="100" value="500" />
+                            <input type="hidden" id="dca-monthly" value="500" />
+                            <div class="te-pad-row" id="dca-monthly-pads">
+                                <button type="button" class="te-pad-btn" data-dcam="0">$0</button>
+                                <button type="button" class="te-pad-btn" data-dcam="250">$250</button>
+                                <button type="button" class="te-pad-btn active" data-dcam="500">$500</button>
+                                <button type="button" class="te-pad-btn" data-dcam="1000">$1k</button>
+                                <button type="button" class="te-pad-btn" data-dcam="2500">$2.5k</button>
+                            </div>
                         </div>
                         <div class="field">
                             <div class="control-label-row">
                                 <label for="dca-years">Time Horizon</label>
-                                <span class="mono" id="dca-years-readout">10 years</span>
+                                <div class="te-stepper">
+                                    <button type="button" class="te-step-btn" id="dca-years-dec" aria-label="Decrease horizon years">&minus;</button>
+                                    <span class="mono" id="dca-years-readout" style="padding:0 6px;font-size:11.5px">10 years</span>
+                                    <button type="button" class="te-step-btn" id="dca-years-inc" aria-label="Increase horizon years">+</button>
+                                </div>
                             </div>
-                            <input type="range" id="dca-years" min="3" max="30" step="1" value="10" />
+                            <input type="hidden" id="dca-years" value="10" />
+                            <div class="te-pad-row" id="dca-years-pads">
+                                <button type="button" class="te-pad-btn" data-dcay="5">5Y</button>
+                                <button type="button" class="te-pad-btn active" data-dcay="10">10Y</button>
+                                <button type="button" class="te-pad-btn" data-dcay="15">15Y</button>
+                                <button type="button" class="te-pad-btn" data-dcay="20">20Y</button>
+                                <button type="button" class="te-pad-btn" data-dcay="30">30Y</button>
+                            </div>
                         </div>
                         <div class="field">
                             <label for="dca-goal">Target Wealth Goal ($)</label>
