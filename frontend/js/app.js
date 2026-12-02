@@ -57,6 +57,7 @@ import {
     loginUser,
     logoutUser,
     rebalancePaperPortfolio,
+    refreshLiveData,
     registerUser,
     removePortfolioPosition,
     replayLineage,
@@ -225,7 +226,11 @@ function applyTheme(themeName, rerender = true) {
     document.body.classList.toggle("theme-light", isLight);
     localStorage.setItem("regime_theme", isLight ? "light" : "dark");
     const btn = document.getElementById("theme-toggle-btn");
-    if (btn) btn.textContent = isLight ? "Dark" : "Light";
+    if (btn) {
+        const span = btn.querySelector("span");
+        if (span) span.textContent = isLight ? "Obsidian Horology Dark" : "Swiss Monograph Light";
+        else btn.textContent = isLight ? "Dark" : "Light";
+    }
 
     if (rerender && state.dashboard) {
         renderPriceHistoryChart(state.dashboard, state.priceView);
@@ -352,6 +357,18 @@ function renderKpis(data) {
     const curEl = document.getElementById("kpi-current-state");
     curEl.textContent = meta.current_state || "--";
     curEl.style.color = curStateObj ? curStateObj.color : "var(--text-primary)";
+
+    // Sync Living Regime Horizon Aura (Direction 4) with current active regime
+    const stateIdx = states.findIndex((s) => s.name === meta.current_state);
+    const tone =
+        states.length <= 1
+            ? "neutral"
+            : stateIdx <= 0
+              ? "bear"
+              : stateIdx >= states.length - 1
+                ? "bull"
+                : "neutral";
+    document.body.setAttribute("data-regime-tone", tone);
 
     document.getElementById("kpi-streak-badge").textContent = meta.current_streak ? `${meta.current_streak}d streak` : "--";
 
@@ -1738,6 +1755,47 @@ function wireEvents() {
 
     syncProAuthUi();
     refreshProPulseTape();
+
+    // Direction 1 & 4: Tools Popover, Living Regime Aura Toggle, Live Data Refresh & Specular Hover
+    const toolsWrap = document.getElementById("tools-menu-wrap");
+    const toolsPop = document.getElementById("tools-popover");
+    document.getElementById("open-tools-btn")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toolsPop?.classList.toggle("hidden");
+    });
+    toolsPop?.addEventListener("click", () => toolsPop.classList.add("hidden"));
+    document.addEventListener("click", (e) => {
+        if (toolsWrap && !toolsWrap.contains(e.target)) toolsPop?.classList.add("hidden");
+    });
+
+    const auraBtn = document.getElementById("aura-toggle-btn");
+    const applyAura = (enabled) => {
+        document.body.classList.toggle("regime-aura", enabled);
+        auraBtn?.classList.toggle("active", enabled);
+        localStorage.setItem("regime_aura", enabled ? "on" : "off");
+    };
+    applyAura(localStorage.getItem("regime_aura") !== "off");
+    auraBtn?.addEventListener("click", () => applyAura(!document.body.classList.contains("regime-aura")));
+
+    document.getElementById("refresh-live-data-btn")?.addEventListener("click", async () => {
+        showToast("Refreshing live Alpaca / Yahoo core series...", "info", 2200);
+        try {
+            const res = await refreshLiveData(true);
+            showToast(`Refreshed ${res.count || 0} live series as of ${res.as_of_date || "latest"}.`, "success");
+            await Promise.all([refreshDashboard(true), refreshProPulseTape()]);
+        } catch (err) {
+            showToast(`Refresh failed: ${err.message}`, "error");
+        }
+    });
+
+    // Subtle cursor-tracked specular glow on Obsidian Horology panels
+    document.addEventListener("pointermove", (e) => {
+        const card = e.target.closest?.(".panel, .kpi-card");
+        if (!card) return;
+        const r = card.getBoundingClientRect();
+        card.style.setProperty("--mx", `${(e.clientX - r.left).toFixed(0)}px`);
+        card.style.setProperty("--my", `${(e.clientY - r.top).toFixed(0)}px`);
+    });
 
     document.querySelectorAll("#regime-mode-group .seg-btn").forEach((btn) => {
         btn.addEventListener("click", () => selectRegimeMode(btn.getAttribute("data-mode")));

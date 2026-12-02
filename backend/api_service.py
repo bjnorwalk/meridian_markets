@@ -31,7 +31,12 @@ import pandas as pd
 from auth_workspaces import WorkspaceAuthManager
 from copilot import run_grounded_copilot
 from cross_market import compute_cross_market_analysis, compute_macro_conditioned_transitions
-from data_feeds import DataFeedError, MarketDataFeedManager, build_offline_companion_datasets
+from data_feeds import (
+    DataFeedError,
+    MarketDataFeedManager,
+    build_offline_companion_datasets,
+    get_provider_status,
+)
 from drift_monitor import compute_drift_diagnostics
 from execution_sim import run_microstructure_backtest
 from factors import compute_regime_factor_attribution
@@ -100,6 +105,7 @@ class DatasetRegistry:
                     "id": "sp500",
                     "name": "S&P 500 Index",
                     "source": "SP500.csv",
+                    "data_quality": "offline_baseline",
                     "builtin": True,
                     "companion": False,
                     "df": df,
@@ -108,13 +114,14 @@ class DatasetRegistry:
                     "max_date": df["observation_date"].iloc[-1].strftime("%Y-%m-%d"),
                     "latest_close": round(float(df["value"].iloc[-1]), 2),
                 }
-                # Load aligned deterministic macro companions for out-of-the-box Cross-Market & Portfolio labs
+                # Load aligned deterministic macro companions as offline fallback (replaced by live feeds at server boot)
                 companions = build_offline_companion_datasets(df)
                 for cid, (cdf, cname) in companions.items():
                     self._datasets[cid] = {
                         "id": cid,
                         "name": cname,
-                        "source": "bundled-macro",
+                        "source": "offline-proxy",
+                        "data_quality": "offline_proxy",
                         "builtin": True,
                         "companion": True,
                         "df": cdf,
@@ -152,6 +159,7 @@ class DatasetRegistry:
                     "id": meta["id"],
                     "name": meta["name"],
                     "source": meta["source"],
+                    "data_quality": meta.get("data_quality", "live"),
                     "builtin": meta["builtin"],
                     "companion": meta.get("companion", False),
                     "rows": meta["rows"],
@@ -160,7 +168,60 @@ class DatasetRegistry:
                     "latest_close": meta["latest_close"],
                 }
                 for meta in self._datasets.values()
+                if meta["id"] != "vix3m_macro"
             ]
+
+    def hydrate_live_core_datasets(self, force_refresh: bool = False) -> Dict[str, Any]:
+        """Hydrate core benchmarks (SP500, QQQ, TLT, GLD, VIX, VIX3M) with 100% real Alpaca/Yahoo data."""
+        if str(os.environ.get("REGIME_OFFLINE_MODE", "")).lower() in ("1", "true", "yes"):
+            return {"hydrated": [], "offline_mode": True}
+
+        core_targets = [
+            ("sp500", "^GSPC", "S&P 500 Index (^GSPC)", False),
+            ("qqq_macro", "QQQ", "Nasdaq-100 ETF (QQQ)", True),
+            ("tlt_macro", "TLT", "20Y Treasury ETF (TLT)", True),
+            ("gld_macro", "GLD", "Gold ETF (GLD)", True),
+            ("vix_macro", "^VIX", "CBOE VIX (^VIX)", True),
+            ("vix3m_macro", "^VIX3M", "CBOE 3M VIX (^VIX3M)", True),
+        ]
+
+        def _fetch_one(item: Tuple[str, str, str, bool]) -> Optional[Tuple[str, str, bool, pd.DataFrame, Dict[str, Any]]]:
+            ds_id, sym, label, is_comp = item
+            try:
+                df, meta = self.feeds.fetch_series(sym, source="auto", force_refresh=force_refresh)
+                return ds_id, label, is_comp, df, meta
+            except Exception:
+                return None
+
+        hydrated: List[str] = []
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(_fetch_one, core_targets))
+
+        with self._lock:
+            for item in results:
+                if item is None:
+                    continue
+                ds_id, label, is_comp, df, meta = item
+                quality = "cached" if meta.get("from_cache") else "live"
+                self._datasets[ds_id] = {
+                    "id": ds_id,
+                    "name": label,
+                    "source": f"live:{meta['source']}",
+                    "data_quality": quality,
+                    "builtin": True,
+                    "companion": is_comp,
+                    "df": df,
+                    "rows": len(df),
+                    "min_date": df["observation_date"].iloc[0].strftime("%Y-%m-%d"),
+                    "max_date": df["observation_date"].iloc[-1].strftime("%Y-%m-%d"),
+                    "latest_close": round(float(df["value"].iloc[-1]), 2),
+                }
+                hydrated.append(ds_id)
+            if hydrated:
+                self._chain_cache.clear()
+                self.context._quote_cache.clear()
+
+        return {"hydrated": hydrated, "count": len(hydrated), "providers": get_provider_status()}
 
     def get_dataset_df(self, dataset_id: str) -> Tuple[pd.DataFrame, str]:
         with self._lock:
@@ -883,11 +944,16 @@ def handle_options_surface(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         p = _parse_model_params(body)
         spot_df, _ = REGISTRY.get_dataset_df(p["dataset_id"])
         vix_df = None
+        vix3m_df = None
         try:
             vix_df, _ = REGISTRY.get_dataset_df(str(body.get("vix_dataset") or "vix_macro"))
         except ValueError:
             vix_df = None
-        return 200, compute_vol_surface_analytics(spot_df, vix_df)
+        try:
+            vix3m_df, _ = REGISTRY.get_dataset_df("vix3m_macro")
+        except ValueError:
+            vix3m_df = None
+        return 200, compute_vol_surface_analytics(spot_df, vix_df, vix3m_df)
     except ValueError as exc:
         return 400, {"error": str(exc)}
 
@@ -1011,13 +1077,58 @@ def handle_factors(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     try:
         p = _parse_model_params(body)
         chain, _ = REGISTRY.get_chain(**p)
+        factor_dfs: Optional[Dict[str, pd.DataFrame]] = None
+        if bool(body.get("live_factors", False)):
+            try:
+                tmp: Dict[str, pd.DataFrame] = {}
+                for sym in ("IWM", "IVE", "IVW", "MTUM", "QUAL"):
+                    df_f, _ = REGISTRY.feeds.fetch_series(sym, source="auto", force_refresh=False)
+                    tmp[sym] = df_f
+                factor_dfs = tmp
+            except Exception:
+                factor_dfs = None
         return 200, compute_regime_factor_attribution(
             chain,
             state_weights=body.get("state_weights") if isinstance(body.get("state_weights"), dict) else None,
             rf_annual=float(body.get("rf_annual", 0.04)),
+            factor_etf_dfs=factor_dfs,
         )
     except ValueError as exc:
         return 400, {"error": str(exc)}
+
+
+def handle_data_status() -> Tuple[int, Dict[str, Any]]:
+    datasets = REGISTRY.list_datasets()
+    sp_meta = next((d for d in datasets if d["id"] == "sp500"), datasets[0] if datasets else {})
+    all_live = all(
+        d.get("data_quality") in ("live", "cached")
+        for d in datasets
+        if d["id"] in ("sp500", "qqq_macro", "tlt_macro", "gld_macro", "vix_macro")
+    )
+    return 200, {
+        "all_core_live": all_live,
+        "as_of_date": sp_meta.get("max_date", ""),
+        "providers": get_provider_status(),
+        "core_datasets": [
+            {
+                "id": d["id"],
+                "name": d["name"],
+                "source": d["source"],
+                "data_quality": d.get("data_quality", "live"),
+                "max_date": d["max_date"],
+                "latest_close": d["latest_close"],
+            }
+            for d in datasets
+            if d["id"] in ("sp500", "qqq_macro", "tlt_macro", "gld_macro", "vix_macro")
+        ],
+    }
+
+
+def handle_data_refresh(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    force = bool(body.get("force_refresh", True))
+    res = REGISTRY.hydrate_live_core_datasets(force_refresh=force)
+    _, status = handle_data_status()
+    return 200, {**res, **status}
 
 
 def handle_copilot(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:

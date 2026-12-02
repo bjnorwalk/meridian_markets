@@ -108,6 +108,8 @@ def get_openapi_spec() -> Dict[str, Any]:
             },
             "/api/ticker/context": {"get": {"summary": "Phase 11: 52-week range, risk tier & live Yahoo Finance news headlines", "responses": {"200": {"description": "Ticker context"}}}},
             "/api/simple/pulse": {"get": {"summary": "Phase 12: Guided Everyday Investor Market Weather, outlook & news", "responses": {"200": {"description": "Guided pulse payload"}}}},
+            "/api/data/status": {"get": {"summary": "Real-time provider health (Alpaca, Yahoo, FRED) & core dataset provenance", "responses": {"200": {"description": "Data status"}}}},
+            "/api/data/refresh": {"post": {"summary": "Force refresh core benchmark & macro series from live Alpaca/Yahoo feeds", "responses": {"200": {"description": "Hydration summary"}}}},
         },
     }
 

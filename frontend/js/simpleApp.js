@@ -179,6 +179,8 @@ function renderPulse(data) {
     const titleEl = document.getElementById("w-title");
     titleEl.textContent = w.weather || "Market Pulse";
     titleEl.style.color = w.color || "var(--text-primary)";
+    const auraTone = w.tone === "positive" ? "bull" : w.tone === "caution" ? "bear" : "neutral";
+    document.body.setAttribute("data-regime-tone", auraTone);
     document.getElementById("w-headline").textContent = w.headline || "";
     document.getElementById("w-guidance").textContent = w.guidance || "";
 
@@ -493,12 +495,12 @@ function wireSimpleEvents() {
         });
     });
 
-    // Theme toggle
+    // Theme toggle (Fey Quiet Luxury Dark <-> Swiss Monograph Light) + Living Aura Toggle
     const applyTheme = (name) => {
         const isLight = name === "light";
         document.body.classList.toggle("theme-light", isLight);
         localStorage.setItem("regime_theme", isLight ? "light" : "dark");
-        document.getElementById("simple-theme-btn").textContent = isLight ? "Dark" : "Light";
+        document.getElementById("simple-theme-btn").textContent = isLight ? "Quiet Dark" : "Swiss Light";
         if (sState.pulse) renderPulse(sState.pulse);
         if (sState.dca) renderDca(sState.dca);
     };
@@ -506,6 +508,15 @@ function wireSimpleEvents() {
     document.getElementById("simple-theme-btn").addEventListener("click", () =>
         applyTheme(document.body.classList.contains("theme-light") ? "dark" : "light")
     );
+
+    const sAuraBtn = document.getElementById("simple-aura-btn");
+    const applySimpleAura = (enabled) => {
+        document.body.classList.toggle("regime-aura", enabled);
+        sAuraBtn?.classList.toggle("active", enabled);
+        localStorage.setItem("regime_aura", enabled ? "on" : "off");
+    };
+    applySimpleAura(localStorage.getItem("regime_aura") !== "off");
+    sAuraBtn?.addEventListener("click", () => applySimpleAura(!document.body.classList.contains("regime-aura")));
 
     // Search autocomplete
     const sWrap = document.getElementById("simple-search-wrap");

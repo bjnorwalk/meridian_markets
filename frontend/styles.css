@@ -5,88 +5,218 @@
    ========================================================================== */
 
 :root {
+    /* Direction 1: Cyber-Sigilism 2.0 — Obsidian Horology */
     --bg-canvas: #040507;
-    --bg-surface: #090b10;
-    --bg-elevated: #0e1118;
-    --bg-hover: #141923;
+    --bg-surface: #080a0f;
+    --bg-elevated: #0d1017;
+    --bg-hover: #131822;
     --bg-input: #06080c;
 
-    --border-subtle: rgba(214, 224, 240, 0.095);
-    --border-default: rgba(214, 224, 240, 0.19);
-    --border-strong: rgba(226, 236, 250, 0.38);
-    --chrome-sheen: rgba(232, 240, 252, 0.55);
+    --border-subtle: rgba(218, 230, 248, 0.085);
+    --border-default: rgba(218, 230, 248, 0.16);
+    --border-strong: rgba(232, 241, 255, 0.34);
+    --chrome-sheen: rgba(236, 243, 255, 0.62);
 
-    --text-primary: #eef2f7;
+    --text-primary: #f0f3f8;
     --text-secondary: #98a4b6;
     --text-muted: #5c6677;
 
-    /* Etched chrome-silver primary instead of generic SaaS blue */
-    --accent-primary: #dbe6f5;
-    --accent-primary-text: #05070a;
+    /* Etched chrome-silver primary */
+    --accent-primary: #e0eaf8;
+    --accent-primary-text: #040507;
     --accent-primary-hover: #ffffff;
-    --accent-sky: #b9d2f2;
+    --accent-sky: #bfd6f6;
 
     /* Surgical jewel regime semantics */
     --bull: #2dd4a0;
     --bear: #fb4b6e;
     --sideways: #e6b35c;
 
-    --font-display: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Inter", system-ui, sans-serif;
-    --font-sans: "Segoe UI Variable Text", "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Consolas, monospace;
+    --font-display: "Space Grotesk", "Bahnschrift", "DIN Alternate", "Inter", system-ui, sans-serif;
+    --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+    --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 
-    /* Sharp architectural cyber-sigil radii */
+    /* Sharp architectural horology radii */
     --radius-sm: 2px;
     --radius-md: 3px;
     --radius-lg: 4px;
-    --shadow-card: 0 1px 0 rgba(235, 243, 255, 0.05) inset, 0 10px 28px rgba(0, 0, 0, 0.52);
+    --shadow-card: 0 1px 0 rgba(235, 243, 255, 0.045) inset, 0 12px 30px rgba(0, 0, 0, 0.56);
     --heatmap-text: #f8fafc;
     --heatmap-sub: rgba(226, 232, 240, 0.78);
-    --sigil-watermark: rgba(216, 228, 245, 0.042);
-    --reticle-color: rgba(216, 228, 245, 0.34);
+    --sigil-watermark: rgba(218, 230, 248, 0.04);
+    --reticle-color: rgba(222, 234, 250, 0.34);
+    --aura-color: rgba(45, 212, 160, 0.11);
 }
 
-/* Silverpoint Alabaster Light Theme (Minimal Cyber-Sigilism on warm bone paper) */
-body.theme-light {
-    --bg-canvas: #f3f2ee;
-    --bg-surface: #fbfaf7;
-    --bg-elevated: #f1efe9;
-    --bg-hover: #e7e4dc;
-    --bg-input: #f6f5f0;
+/* Direction 2: Fey Quiet Luxury Surface (Guided Investor View /simple) */
+body.surface-guided {
+    --bg-canvas: #0b0c0e;
+    --bg-surface: #111317;
+    --bg-elevated: #171a20;
+    --bg-hover: #1d2129;
+    --bg-input: #0e1014;
+    --border-subtle: rgba(244, 243, 239, 0.06);
+    --border-default: rgba(244, 243, 239, 0.11);
+    --border-strong: rgba(244, 243, 239, 0.24);
+    --text-primary: #f4f3ef;
+    --text-secondary: #a2a6b0;
+    --text-muted: #686d78;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 16px 40px rgba(0, 0, 0, 0.36);
+    --reticle-color: transparent;
+    background-image: none;
+}
+body.surface-guided .panel { padding: 22px 24px; }
+body.surface-guided .panel::before,
+body.surface-guided .panel::after,
+body.surface-guided .kpi-card::before,
+body.surface-guided .mini-kpi::before { display: none; }
+body.surface-guided .weather-hero {
+    position: relative;
+    overflow: hidden;
+    padding: 28px 30px;
+    background:
+        radial-gradient(circle at 14% 25%, var(--aura-color), transparent 54%),
+        var(--bg-surface);
+}
+body.surface-guided .weather-title {
+    font-size: 38px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    text-transform: none;
+}
+body.surface-guided .crash-card {
+    border-top: none;
+    border-radius: 10px;
+    padding: 15px 16px;
+    background: var(--bg-elevated);
+}
+body.surface-guided .wl-card { border-radius: 10px; padding: 15px; background: var(--bg-elevated); }
 
-    --border-subtle: rgba(15, 18, 24, 0.11);
-    --border-default: rgba(15, 18, 24, 0.22);
-    --border-strong: rgba(15, 18, 24, 0.44);
-    --chrome-sheen: rgba(15, 18, 24, 0.35);
+/* Direction 3: Swiss Research Monograph (Shared Editorial Light Theme) */
+body.theme-light,
+body.surface-guided.theme-light {
+    --bg-canvas: #f6f4ef;
+    --bg-surface: #fbfaf6;
+    --bg-elevated: #efece4;
+    --bg-hover: #e7e3d9;
+    --bg-input: #f3f0e8;
 
-    --text-primary: #101318;
-    --text-secondary: #37404e;
-    --text-muted: #586374;
+    --border-subtle: #dedad0;
+    --border-default: #cbc6b9;
+    --border-strong: #111317;
+    --chrome-sheen: rgba(17, 19, 23, 0.45);
 
-    --accent-primary: #11151d;
-    --accent-primary-text: #faf9f6;
-    --accent-primary-hover: #252c3b;
-    --accent-sky: #1e3a5f;
+    --text-primary: #111317;
+    --text-secondary: #3b424d;
+    --text-muted: #626a75;
 
-    --bull: #047857;
-    --bear: #be123c;
-    --sideways: #a16207;
+    --accent-primary: #111317;
+    --accent-primary-text: #f6f4ef;
+    --accent-primary-hover: #262b34;
+    --accent-sky: #0d4f7c;
 
-    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 6px 18px rgba(15, 18, 24, 0.05);
-    --heatmap-text: #0f172a;
-    --heatmap-sub: #334155;
-    --sigil-watermark: rgba(15, 18, 24, 0.045);
-    --reticle-color: rgba(15, 18, 24, 0.36);
+    --bull: #0d6e52;
+    --bear: #c8372d;
+    --sideways: #9a5b08;
+
+    --radius-sm: 1px;
+    --radius-md: 2px;
+    --radius-lg: 2px;
+    --shadow-card: none;
+    --heatmap-text: #111317;
+    --heatmap-sub: #3b424d;
+    --sigil-watermark: rgba(17, 19, 23, 0.038);
+    --reticle-color: rgba(17, 19, 23, 0.45);
+    --aura-color: rgba(13, 110, 82, 0.075);
+    background-image: none;
 }
 
-body.theme-light .topbar { background: rgba(251, 250, 247, 0.92); }
-body.theme-light .svg-graph-wrap { background: radial-gradient(circle at 50% 50%, rgba(15, 18, 24, 0.03), transparent 72%); }
+body.theme-light .topbar { background: rgba(246, 244, 239, 0.94); border-bottom-color: #cbc6b9; }
+body.theme-light .panel-title,
+body.theme-light .weather-title {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    letter-spacing: 0.01em;
+    text-transform: none;
+    font-size: 20px;
+}
+body.theme-light .weather-title { font-size: 40px; }
+body.theme-light .svg-graph-wrap { background: radial-gradient(circle at 50% 50%, rgba(17, 19, 23, 0.025), transparent 72%); }
 body.theme-light .date-input { color-scheme: light; }
 body.theme-light .era-pill.active {
-    background: rgba(17, 21, 29, 0.1);
-    color: #0f1318;
-    border-color: rgba(17, 21, 29, 0.5);
+    background: #111317;
+    color: #f6f4ef;
+    border-color: #111317;
 }
+
+/* Direction 4: Toggleable Living Regime Aura (Subtle Top-Horizon Atmospheric Wash) */
+body[data-regime-tone="bull"] { --aura-color: rgba(45, 212, 160, 0.13); }
+body[data-regime-tone="neutral"] { --aura-color: rgba(230, 179, 92, 0.12); }
+body[data-regime-tone="bear"] { --aura-color: rgba(251, 75, 110, 0.16); }
+body.theme-light[data-regime-tone="bull"] { --aura-color: rgba(13, 110, 82, 0.08); }
+body.theme-light[data-regime-tone="neutral"] { --aura-color: rgba(154, 91, 8, 0.08); }
+body.theme-light[data-regime-tone="bear"] { --aura-color: rgba(200, 55, 45, 0.095); }
+
+body.regime-aura::after {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 360px;
+    pointer-events: none;
+    z-index: 0;
+    background: radial-gradient(ellipse 74% 62% at 50% -14%, var(--aura-color), transparent 72%);
+    transition: background 0.65s ease;
+}
+
+/* Cursor-Tracked Specular Hairline Glow on Obsidian Horology Panels */
+body:not(.theme-light) .panel:hover,
+body:not(.theme-light) .kpi-card:hover {
+    background-image: radial-gradient(
+        260px circle at var(--mx, 50%) var(--my, 0%),
+        rgba(220, 234, 255, 0.045),
+        transparent 70%
+    );
+}
+
+/* Single-Row Compact Tools Popover Menu */
+.tools-menu-wrap { position: relative; }
+.tools-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 224px;
+    z-index: 92;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.tools-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+    text-align: left;
+    width: 100%;
+}
+.tools-item:hover { background: var(--bg-hover); border-color: var(--border-subtle); }
+.aura-btn.active { border-color: var(--bull); color: var(--bull); }
 
 *,
 *::before,

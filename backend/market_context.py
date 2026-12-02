@@ -272,7 +272,12 @@ class MarketContextManager:
             if not closes:
                 return None
             last_px = float(meta.get("regularMarketPrice") or closes[-1])
-            prev_px = float(meta.get("chartPreviousClose") or (closes[-2] if len(closes) >= 2 else last_px))
+            # CRITICAL: chartPreviousClose is the close 1 MONTH ago on range=1mo!
+            # Use prior trading session close (closes[-2]) for true 1-day change %.
+            if len(closes) >= 2:
+                prev_px = float(closes[-2]) if abs(last_px - closes[-1]) / max(closes[-1], 1e-9) < 0.001 else float(closes[-1])
+            else:
+                prev_px = float(meta.get("previousClose") or last_px)
             day_pct = (last_px / prev_px - 1.0) if prev_px > 1e-9 else 0.0
             rets = np.diff(closes) / np.maximum(np.asarray(closes[:-1]), 1e-9) if len(closes) > 2 else np.zeros(1)
             vol_20d = float(np.std(rets, ddof=1) * np.sqrt(252.0)) if len(rets) > 1 else 0.18
@@ -312,11 +317,18 @@ class MarketContextManager:
             sym = str(row["symbol"]).upper()
             lbl = str(row["label"] or sym)
             slug = sym.lower().replace("^", "").replace("-", "_")
-            ds_id = None
+            candidates = []
             if slug in available_datasets:
-                ds_id = slug
-            elif sym in COMPANION_FALLBACK_MAP and COMPANION_FALLBACK_MAP[sym] in available_datasets:
-                ds_id = COMPANION_FALLBACK_MAP[sym]
+                candidates.append(slug)
+            if sym in COMPANION_FALLBACK_MAP and COMPANION_FALLBACK_MAP[sym] in available_datasets:
+                cid = COMPANION_FALLBACK_MAP[sym]
+                if cid not in candidates:
+                    candidates.append(cid)
+
+            ds_id = None
+            if candidates:
+                # Always pick the freshest dataset (highest latest observation_date)
+                ds_id = max(candidates, key=lambda k: available_datasets[k][0]["observation_date"].iloc[-1])
 
             if ds_id is not None:
                 df, ds_name = available_datasets[ds_id]

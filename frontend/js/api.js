@@ -121,6 +121,8 @@ export const fetchSimplePulse = (params) => requestJson(`/api/simple/pulse${buil
 export const fetchPortfolioCrashTest = (payload) => postJson("/api/portfolio/crash-test", payload);
 export const fetchPortfolioDcaPlan = (payload) => postJson("/api/portfolio/dca-plan", payload);
 export const importPortfolioCsv = (payload) => postJson("/api/portfolio/import-csv", payload);
+export const fetchDataStatus = () => requestJson("/api/data/status");
+export const refreshLiveData = (forceRefresh = true) => postJson("/api/data/refresh", { force_refresh: forceRefresh });
 
 export function fmtPct(val, decimals = 2, signed = false) {
     if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";

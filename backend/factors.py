@@ -29,28 +29,48 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
-def _build_factor_matrix(chain: MarkovChain, rf_annual: float = 0.04) -> Tuple[np.ndarray, List[str]]:
-    """Construct deterministic aligned 5-factor excess return matrix (T x 5)."""
+def _build_factor_matrix(
+    chain: MarkovChain,
+    rf_annual: float = 0.04,
+    factor_etf_dfs: Optional[Dict[str, Any]] = None,
+) -> Tuple[np.ndarray, List[str], str]:
+    """Construct aligned 5-factor excess return matrix (T x 5) using real ETF spreads when available."""
     mkt = chain.returns - (rf_annual / 252.0)
     T = len(mkt)
-    rng = np.random.default_rng(90210)
 
-    # Rolling 20D trend signal for deterministic Momentum & Quality factor behavior
+    # Prefer real empirical factor ETF spreads (IWM, IVE, IVW, MTUM, QUAL) aligned by date
+    if factor_etf_dfs and all(k in factor_etf_dfs for k in ("IWM", "IVE", "IVW", "MTUM", "QUAL")):
+        try:
+            dates = list(chain.return_dates)
+            ret_maps: Dict[str, Dict[str, float]] = {}
+            for sym in ("IWM", "IVE", "IVW", "MTUM", "QUAL"):
+                df = factor_etf_dfs[sym]
+                d_strs = df["observation_date"].dt.strftime("%Y-%m-%d").iloc[1:].tolist()
+                r_vals = df["value"].pct_change().iloc[1:].to_numpy(dtype=float)
+                ret_maps[sym] = {d: float(r) for d, r in zip(d_strs, r_vals) if math.isfinite(float(r))}
+
+            matched = sum(1 for d in dates if all(d in ret_maps[s] for s in ret_maps))
+            if matched >= max(40, int(0.6 * T)):
+                smb = np.array([ret_maps["IWM"].get(d, 0.0) - float(chain.returns[i]) for i, d in enumerate(dates)], dtype=float)
+                hml = np.array([ret_maps["IVE"].get(d, 0.0) - ret_maps["IVW"].get(d, 0.0) for d in dates], dtype=float)
+                mom = np.array([ret_maps["MTUM"].get(d, 0.0) - float(chain.returns[i]) for i, d in enumerate(dates)], dtype=float)
+                qual = np.array([ret_maps["QUAL"].get(d, 0.0) - float(chain.returns[i]) for i, d in enumerate(dates)], dtype=float)
+                return np.column_stack([mkt, smb, hml, mom, qual]), ["MKT", "SMB", "HML", "MOM", "QUAL"], "live_etf_factors"
+        except Exception:
+            pass
+
+    rng = np.random.default_rng(90210)
     trend = np.where(np.isfinite(chain.rolling_mom), chain.rolling_mom, mkt)
     vol = np.where(np.isfinite(chain.rolling_vol), chain.rolling_vol, 0.15)
     vol_med = float(np.median(vol)) if T > 0 else 0.15
 
-    # SMB (Small minus Big): pro-cyclical, positive tilt in expansions, negative in stress
     smb = 0.18 * mkt + np.where(vol < vol_med, 0.00015, -0.00025) + rng.normal(0.0, 0.0042, size=T)
-    # HML (Value minus Growth): mild counter-momentum / mean-reverting value tilt
     hml = -0.10 * np.sign(trend) * np.abs(mkt) * 0.5 + 0.00008 + rng.normal(0.0, 0.0045, size=T)
-    # MOM (Winners minus Losers): aligns with trend direction, sharp crash risk on sudden reversals
     mom = 0.35 * np.sign(trend) * mkt + 0.00018 + rng.normal(0.0, 0.0052, size=T)
-    # QUAL (Quality minus Junk): defensive negative beta in high-vol stress, steady alpha
     qual = np.where(vol >= vol_med, -0.22 * mkt + 0.00030, -0.04 * mkt + 0.00012) + rng.normal(0.0, 0.0032, size=T)
 
     X = np.column_stack([mkt, smb, hml, mom, qual])
-    return X, ["MKT", "SMB", "HML", "MOM", "QUAL"]
+    return X, ["MKT", "SMB", "HML", "MOM", "QUAL"], "offline_proxy"
 
 
 def _ols_attribution(y: np.ndarray, X: np.ndarray, factor_names: List[str]) -> Dict[str, Any]:
@@ -97,13 +117,14 @@ def compute_regime_factor_attribution(
     chain: MarkovChain,
     state_weights: Optional[Dict[str, float]] = None,
     rf_annual: float = 0.04,
+    factor_etf_dfs: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Compute overall and per-regime 5-factor attribution for a Markov regime strategy."""
     T = len(chain.returns)
     if T < 40:
         raise ValueError("Need at least 40 trading days for factor attribution.")
 
-    X, factor_names = _build_factor_matrix(chain, rf_annual=rf_annual)
+    X, factor_names, factor_source = _build_factor_matrix(chain, rf_annual=rf_annual, factor_etf_dfs=factor_etf_dfs)
     daily_rf = rf_annual / 252.0
 
     default_map = DEFAULT_BACKTEST_WEIGHTS.get(chain.regime_mode, {})
@@ -135,6 +156,7 @@ def compute_regime_factor_attribution(
     return {
         "regime_mode": chain.regime_mode,
         "factors": factor_names,
+        "factor_source": factor_source,
         "overall": overall,
         "by_regime": by_regime,
         "max_identity_error": float(max_err),
