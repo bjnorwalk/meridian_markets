@@ -1456,6 +1456,213 @@ input[type="range"]::-webkit-slider-thumb {
     .pv-position-form { grid-template-columns: 1fr 1fr; }
 }
 
+/* ---------------- Dual-Surface Switcher, Pulse Tape & Guided Investor UI ---------------- */
+.surface-switch {
+    display: inline-flex;
+    align-items: center;
+    background: var(--bg-input);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    gap: 2px;
+}
+.surface-pill {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    text-decoration: none;
+    color: var(--text-muted);
+    padding: 4px 9px;
+    border-radius: 1px;
+    transition: all 0.14s ease;
+}
+.surface-pill:hover { color: var(--text-primary); }
+.surface-pill.active {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+}
+
+.pulse-tape {
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+}
+.pulse-tape-inner {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 7px 24px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+.tape-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: 11px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+.tape-pill:hover { border-color: var(--chrome-sheen); background: var(--bg-hover); }
+.tape-sym { font-weight: 700; color: var(--text-primary); }
+.tape-px { color: var(--text-secondary); }
+
+.weather-hero {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 20px;
+    align-items: center;
+}
+.weather-title {
+    margin: 6px 0 6px;
+    font-family: var(--font-display);
+    font-size: 28px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+.weather-headline { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.weather-guidance { margin: 0; font-size: 12.5px; color: var(--text-secondary); line-height: 1.55; }
+.weather-hero-right { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+
+.range-52w-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 11px;
+}
+.range-52w-track {
+    position: relative;
+    flex: 1;
+    height: 4px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-default);
+}
+.range-52w-dot {
+    position: absolute;
+    top: 50%;
+    width: 9px;
+    height: 9px;
+    background: var(--chrome-sheen);
+    transform: translate(-50%, -50%) rotate(45deg);
+    box-shadow: 0 0 8px rgba(214, 228, 248, 0.55);
+}
+
+.news-list { display: flex; flex-direction: column; gap: 7px; max-height: 260px; overflow-y: auto; }
+.news-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 8px 10px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    text-decoration: none;
+    color: var(--text-primary);
+    transition: border-color 0.12s ease;
+}
+.news-item:hover { border-color: var(--chrome-sheen); }
+.news-title { font-size: 12px; font-weight: 500; line-height: 1.4; }
+
+.health-score-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin: 6px 0 12px;
+}
+.health-score-num {
+    font-family: var(--font-display);
+    font-size: 38px;
+    font-weight: 700;
+    color: var(--bull);
+}
+.health-grade-badge {
+    font-size: 15px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border: 1px solid var(--bull);
+    color: var(--bull);
+    border-radius: var(--radius-sm);
+}
+.health-checks-list { display: flex; flex-direction: column; gap: 9px; }
+.health-check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 7px 9px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+}
+
+.crash-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 11px;
+}
+.crash-card {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-top: 2px solid var(--bear);
+    border-radius: var(--radius-sm);
+    padding: 11px 12px;
+}
+.crash-head { display: flex; flex-direction: column; gap: 2px; font-size: 12px; margin-bottom: 6px; }
+.crash-val { font-size: 17px; font-weight: 700; }
+
+.watchlist-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+}
+.wl-card {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.wl-card:hover { border-color: var(--border-strong); }
+.wl-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
+.wl-open-btn {
+    background: transparent;
+    border: none;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.wl-sym { font-size: 13.5px; font-weight: 700; color: var(--text-primary); }
+.wl-lbl { font-size: 11px; color: var(--text-muted); }
+.wl-card-mid { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.wl-px { font-size: 16px; font-weight: 700; color: var(--text-primary); }
+.wl-card-bot { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+
+@media (max-width: 1180px) {
+    .weather-hero { grid-template-columns: 1fr; }
+    .crash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .watchlist-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+    .weather-hero-right, .crash-grid, .watchlist-grid { grid-template-columns: 1fr; }
+}
+
 /* ---------------- Grounded AI Quant Copilot Drawer ---------------- */
 .copilot-drawer {
     position: fixed;

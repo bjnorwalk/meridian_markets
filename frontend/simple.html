@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>REGIME // Guided Market &amp; Portfolio Desk</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+    <!-- Ambient Geometric Sigil Watermark -->
+    <svg class="ambient-sigil" viewBox="0 0 600 600" aria-hidden="true">
+        <g fill="none" stroke="currentColor" stroke-width="0.65">
+            <circle cx="300" cy="300" r="240" stroke-dasharray="2 8" />
+            <circle cx="300" cy="300" r="168" opacity="0.55" />
+            <path d="M300 18 L314 286 L582 300 L314 314 L300 582 L286 314 L18 300 L286 286 Z" />
+        </g>
+    </svg>
+
+    <!-- Guided Topbar -->
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand">
+                <div class="brand-mark" aria-hidden="true">
+                    <svg class="brand-sigil-svg" viewBox="0 0 40 40" fill="none">
+                        <path d="M20 2 L22.5 17.5 L38 20 L22.5 22.5 L20 38 L17.5 22.5 L2 20 L17.5 17.5 Z" stroke="currentColor" stroke-width="1.2" />
+                        <circle cx="20" cy="20" r="2.2" fill="currentColor" />
+                    </svg>
+                </div>
+                <div class="brand-copy">
+                    <div class="brand-title">REGIME <span class="brand-version">GUIDED</span></div>
+                    <div class="brand-sub">Plain-English Market Weather, Portfolio Health &amp; Wealth Planner</div>
+                </div>
+            </div>
+
+            <div class="topbar-controls">
+                <!-- Option 2 Surface Mode Switcher -->
+                <div class="surface-switch" role="navigation" aria-label="Interface experience">
+                    <a href="/simple" class="surface-pill active">Guided</a>
+                    <a href="/" class="surface-pill">Quant Pro</a>
+                </div>
+
+                <!-- Instant Ticker Lookup -->
+                <div class="ticker-search-wrap" id="simple-search-wrap">
+                    <form id="simple-search-form" class="fetch-box" autocomplete="off">
+                        <span class="search-glyph mono">/</span>
+                        <input type="text" id="simple-search-input" class="fetch-input mono" placeholder="Search AAPL, NVDA, BTC..." aria-label="Search stock, ETF, or crypto" />
+                        <button type="submit" id="simple-search-btn" class="btn btn-secondary btn-xs">Go</button>
+                    </form>
+                    <div class="ticker-dropdown hidden" id="simple-search-dropdown" role="listbox">
+                        <div class="ticker-quick-bar">
+                            <span class="picker-label">QUICK</span>
+                            <button type="button" class="ticker-chip mono" data-sq="NVDA">NVDA</button>
+                            <button type="button" class="ticker-chip mono" data-sq="AAPL">AAPL</button>
+                            <button type="button" class="ticker-chip mono" data-sq="SPY">SPY</button>
+                            <button type="button" class="ticker-chip mono" data-sq="QQQ">QQQ</button>
+                            <button type="button" class="ticker-chip mono" data-sq="TLT">TLT</button>
+                            <button type="button" class="ticker-chip mono" data-sq="GLD">GLD</button>
+                            <button type="button" class="ticker-chip mono" data-sq="BTC-USD">BTC</button>
+                        </div>
+                        <div class="ticker-results" id="simple-search-results"></div>
+                    </div>
+                </div>
+
+                <button type="button" id="simple-account-btn" class="btn btn-secondary btn-sm">Sign In</button>
+                <button type="button" id="simple-theme-btn" class="btn btn-ghost btn-sm">Light</button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Live Market Pulse Tape -->
+    <section class="pulse-tape" aria-label="Live market pulse watchlist tape">
+        <div class="pulse-tape-inner" id="simple-pulse-tape">
+            <span class="mono muted-sm">Loading market pulse...</span>
+        </div>
+    </section>
+
+    <main class="workspace">
+        <!-- 4 Clean Everyday-Investor Tabs -->
+        <nav class="tab-bar" role="tablist" aria-label="Guided views">
+            <button type="button" class="tab-btn active" data-stab="pulse" role="tab" aria-selected="true">
+                <span class="tab-key">1</span> Market Weather
+            </button>
+            <button type="button" class="tab-btn" data-stab="portfolio" role="tab" aria-selected="false">
+                <span class="tab-key">2</span> My Portfolio &amp; Crash Test
+            </button>
+            <button type="button" class="tab-btn" data-stab="planner" role="tab" aria-selected="false">
+                <span class="tab-key">3</span> Goal Planner (DCA)
+            </button>
+            <button type="button" class="tab-btn" data-stab="watchlist" role="tab" aria-selected="false">
+                <span class="tab-key">4</span> Watchlist &amp; News
+            </button>
+        </nav>
+
+        <!-- SIMPLE TAB 1: MARKET WEATHER PULSE -->
+        <section class="tab-panel active" id="spanel-pulse" role="tabpanel">
+            <div class="grid-12">
+                <!-- Plain-English Market Weather Hero -->
+                <article class="panel span-12 weather-hero" id="weather-hero-card">
+                    <div class="weather-hero-left">
+                        <div class="control-label">CURRENT MARKET WEATHER · <span id="w-asset-name" class="mono">S&amp;P 500</span></div>
+                        <h1 class="weather-title" id="w-title">Loading market conditions...</h1>
+                        <p class="weather-headline" id="w-headline">--</p>
+                        <p class="weather-guidance" id="w-guidance">--</p>
+                    </div>
+                    <div class="weather-hero-right">
+                        <div class="mini-kpi">
+                            <span class="mini-label">LATEST PRICE</span>
+                            <span class="mini-val mono" id="w-price">--</span>
+                            <span class="mini-sub mono" id="w-day-delta">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">RISK LEVEL</span>
+                            <span class="mini-val" id="w-risk-tier">--</span>
+                            <span class="mini-sub" id="w-risk-sub">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">2-WEEK OUTLOOK</span>
+                            <span class="mini-val mono" id="w-outlook-pct">--</span>
+                            <span class="mini-sub" id="w-outlook-note">--</span>
+                        </div>
+                    </div>
+                </article>
+
+                <!-- Clean Historical Price Chart -->
+                <article class="panel span-8">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Price Trend &amp; 52-Week Range</h2>
+                            <p class="panel-subtitle" id="w-chart-sub">Historical price trend shaded by calm vs. stormy periods</p>
+                        </div>
+                        <div class="era-pills" id="simple-era-pills">
+                            <button type="button" class="era-pill" data-sera="1y">1Y</button>
+                            <button type="button" class="era-pill active" data-sera="3y">3Y</button>
+                            <button type="button" class="era-pill" data-sera="5y">5Y</button>
+                            <button type="button" class="era-pill" data-sera="all">All</button>
+                        </div>
+                    </div>
+                    <div class="chart-box chart-box-lg">
+                        <canvas id="simple-price-chart"></canvas>
+                    </div>
+                    <div class="range-52w-bar" id="w-52w-wrap">
+                        <span class="mono muted-sm" id="w-52w-low">52W Low --</span>
+                        <div class="range-52w-track"><div class="range-52w-dot" id="w-52w-dot" style="left:50%"></div></div>
+                        <span class="mono muted-sm" id="w-52w-high">52W High --</span>
+                    </div>
+                </article>
+
+                <!-- Plain-English Playbook & Headlines -->
+                <article class="panel span-4">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">What This Means &amp; Latest News</h2>
+                            <p class="panel-subtitle">Actionable plain-English guidance + live headlines</p>
+                        </div>
+                    </div>
+                    <ul class="guidance-list" id="w-guidance-list" style="margin-bottom:14px"></ul>
+                    <div class="divider"></div>
+                    <div class="control-label" style="margin:10px 0 6px">LATEST HEADLINES</div>
+                    <div id="w-news-list" class="news-list"></div>
+                </article>
+            </div>
+        </section>
+
+        <!-- SIMPLE TAB 2: MY PORTFOLIO, HEALTH SCORE & CRASH TEST -->
+        <section class="tab-panel" id="spanel-portfolio" role="tabpanel">
+            <div class="grid-12">
+                <!-- Health Score + Valuation Hero -->
+                <article class="panel span-4 health-hero">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Portfolio Health Score</h2>
+                            <p class="panel-subtitle" id="sp-health-summary">Measuring balance &amp; crash resilience</p>
+                        </div>
+                        <span class="health-grade-badge mono" id="sp-health-grade">--</span>
+                    </div>
+                    <div class="health-score-row">
+                        <span class="health-score-num mono" id="sp-health-score">--</span>
+                        <span class="muted-sm mono">/ 100</span>
+                    </div>
+                    <div id="sp-health-checks" class="health-checks-list"></div>
+                </article>
+
+                <!-- Simple Portfolio Snapshot + Quick Rebalance -->
+                <article class="panel span-8">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">My Portfolio Snapshot</h2>
+                            <p class="panel-subtitle" id="sp-pf-sub">Synced with Quant Pro Portfolio Ledger (SQLite)</p>
+                        </div>
+                        <div class="inline-form-tight">
+                            <button type="button" id="sp-import-csv-btn" class="btn btn-secondary btn-xs">Import Broker CSV</button>
+                            <button type="button" id="sp-rebalance-btn" class="btn btn-primary btn-xs">1-Click Risk Checkup Rebalance</button>
+                        </div>
+                    </div>
+                    <div class="mc-kpi-strip" style="grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom:14px;">
+                        <div class="mini-kpi">
+                            <span class="mini-label">TOTAL VALUE</span>
+                            <span class="mini-val mono" id="sp-nav">--</span>
+                            <span class="mini-sub mono" id="sp-cash">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">TODAY</span>
+                            <span class="mini-val mono" id="sp-day">--</span>
+                            <span class="mini-sub mono" id="sp-day-pct">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">TOTAL GAIN</span>
+                            <span class="mini-val mono" id="sp-unrl">--</span>
+                            <span class="mini-sub mono" id="sp-unrl-pct">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">BAD MONTH EST.</span>
+                            <span class="mini-val mono neg" id="sp-var">--</span>
+                            <span class="mini-sub">95% 1-month downside</span>
+                        </div>
+                    </div>
+
+                    <div class="table-scroll">
+                        <table class="data-table" id="sp-holdings-table">
+                            <thead>
+                                <tr>
+                                    <th>Holding</th>
+                                    <th class="num">Value</th>
+                                    <th class="num">Portfolio %</th>
+                                    <th class="num">Risk Share</th>
+                                    <th class="num">Total Gain</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </article>
+
+                <!-- Historical Crash Test Cards -->
+                <article class="panel span-12">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Portfolio Crash Test — "What If History Repeats?"</h2>
+                            <p class="panel-subtitle">Estimated dollar &amp; percentage impact on your exact holdings vs. an all-stock S&amp;P 500 portfolio</p>
+                        </div>
+                    </div>
+                    <div class="crash-grid" id="sp-crash-grid"></div>
+                </article>
+            </div>
+        </section>
+
+        <!-- SIMPLE TAB 3: DCA WEALTH GOAL PLANNER -->
+        <section class="tab-panel" id="spanel-planner" role="tabpanel">
+            <div class="grid-12">
+                <article class="panel span-4">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Wealth &amp; Monthly DCA Planner</h2>
+                            <p class="panel-subtitle">Simulates 500 market-regime futures using your portfolio's risk profile</p>
+                        </div>
+                    </div>
+                    <form id="dca-form" class="stack-form">
+                        <div class="field">
+                            <label for="dca-initial">Starting Balance ($)</label>
+                            <input type="number" id="dca-initial" class="input-field mono" min="0" step="1000" value="100000" />
+                        </div>
+                        <div class="field">
+                            <div class="control-label-row">
+                                <label for="dca-monthly">Monthly Contribution</label>
+                                <span class="mono" id="dca-monthly-readout">$500 / mo</span>
+                            </div>
+                            <input type="range" id="dca-monthly" min="0" max="5000" step="100" value="500" />
+                        </div>
+                        <div class="field">
+                            <div class="control-label-row">
+                                <label for="dca-years">Time Horizon</label>
+                                <span class="mono" id="dca-years-readout">10 years</span>
+                            </div>
+                            <input type="range" id="dca-years" min="3" max="30" step="1" value="10" />
+                        </div>
+                        <div class="field">
+                            <label for="dca-goal">Target Wealth Goal ($)</label>
+                            <input type="number" id="dca-goal" class="input-field mono" min="1000" step="10000" value="300000" />
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-full">Simulate My Future</button>
+                    </form>
+                </article>
+
+                <article class="panel span-8">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">Projected Wealth Cone (Conservative · Typical · Strong)</h2>
+                            <p class="panel-subtitle">Accounts for bull markets, sideways stretches, and downturns automatically</p>
+                        </div>
+                        <span class="badge mono" id="dca-goal-badge">Goal Odds --</span>
+                    </div>
+                    <div class="mc-kpi-strip" style="grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom:12px;">
+                        <div class="mini-kpi">
+                            <span class="mini-label">TOTAL PUT IN</span>
+                            <span class="mini-val mono" id="dca-contributed">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">TYPICAL OUTCOME</span>
+                            <span class="mini-val mono pos" id="dca-median">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">CAUTIOUS (P10)</span>
+                            <span class="mini-val mono" id="dca-p10">--</span>
+                        </div>
+                        <div class="mini-kpi">
+                            <span class="mini-label">STRONG (P90)</span>
+                            <span class="mini-val mono pos" id="dca-p90">--</span>
+                        </div>
+                    </div>
+                    <div class="chart-box chart-box-lg">
+                        <canvas id="dca-fan-chart"></canvas>
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        <!-- SIMPLE TAB 4: WATCHLIST & NEWS -->
+        <section class="tab-panel" id="spanel-watchlist" role="tabpanel">
+            <div class="grid-12">
+                <article class="panel span-12">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="panel-title">My Watchlist &amp; Risk Ratings</h2>
+                            <p class="panel-subtitle">Click any asset to inspect its Market Weather &amp; News; saved per account</p>
+                        </div>
+                        <form id="wl-add-form" class="inline-form-tight">
+                            <input type="text" id="wl-add-input" class="input-field input-sm mono" placeholder="Pin ticker (e.g. MSFT)" style="width:160px" />
+                            <button type="submit" class="btn btn-primary btn-xs">+ Pin</button>
+                        </form>
+                    </div>
+                    <div class="watchlist-grid" id="simple-watchlist-grid"></div>
+                </article>
+            </div>
+        </section>
+    </main>
+
+    <!-- Account Sign-In / Sign-Up Modal -->
+    <div class="modal-backdrop hidden" id="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3 id="auth-modal-title">Account &amp; Private Workspace</h3>
+                    <p class="panel-subtitle">Save private portfolios &amp; watchlists isolated to your account</p>
+                </div>
+                <button type="button" class="icon-close" id="close-auth-modal">&times;</button>
+            </div>
+            <div class="modal-body" id="auth-modal-body">
+                <div id="auth-signed-in-box" class="hidden">
+                    <div class="methodology-box" style="margin-bottom:12px">
+                        Signed in as <strong id="auth-user-name">--</strong> (<span class="mono" id="auth-user-email">--</span>).
+                        Your portfolios and watchlist are isolated to workspace <code id="auth-user-ws">--</code>.
+                    </div>
+                    <button type="button" id="auth-logout-btn" class="btn btn-secondary btn-full">Sign Out</button>
+                </div>
+                <form id="auth-form" class="stack-form">
+                    <div class="segmented" id="auth-mode-tabs">
+                        <button type="button" class="seg-btn active" data-amode="login">Sign In</button>
+                        <button type="button" class="seg-btn" data-amode="register">Create Account</button>
+                    </div>
+                    <div class="field hidden" id="auth-name-field">
+                        <label for="auth-name-input">Display Name</label>
+                        <input type="text" id="auth-name-input" class="input-field" placeholder="e.g. Alex" />
+                    </div>
+                    <div class="field">
+                        <label for="auth-email-input">Email</label>
+                        <input type="email" id="auth-email-input" class="input-field" placeholder="you@example.com" required />
+                    </div>
+                    <div class="field">
+                        <label for="auth-pass-input">Password (min 6 chars)</label>
+                        <input type="password" id="auth-pass-input" class="input-field" minlength="6" required />
+                    </div>
+                    <button type="submit" id="auth-submit-btn" class="btn btn-primary btn-full">Sign In</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Brokerage CSV Import Modal -->
+    <div class="modal-backdrop hidden" id="broker-csv-modal" role="dialog" aria-modal="true" aria-labelledby="broker-csv-title">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3 id="broker-csv-title">Import Brokerage Holdings CSV</h3>
+                    <p class="panel-subtitle">Supports Fidelity, Schwab, Robinhood, IBKR or any Symbol / Shares / Avg Cost CSV</p>
+                </div>
+                <button type="button" class="icon-close" id="close-broker-csv">&times;</button>
+            </div>
+            <div class="modal-body">
+                <textarea id="broker-csv-textarea" class="input-field mono" rows="7" placeholder="Symbol,Shares,Avg Cost&#10;AAPL,20,210.50&#10;NVDA,15,120.00&#10;TLT,40,95.00"></textarea>
+                <div class="modal-footer" style="padding:0;border:none">
+                    <button type="button" class="btn btn-ghost" id="cancel-broker-csv">Cancel</button>
+                    <button type="button" class="btn btn-primary" id="confirm-broker-csv">Import Holdings</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <footer class="footer">
+        <div class="footer-inner">
+            <span>REGIME Guided Investor Desk v8.0 &mdash; <a href="/" class="footer-link">Switch to Quant Pro Terminal</a> &middot; <a href="/api/docs" target="_blank" class="footer-link">API Docs</a></span>
+            <span class="mono footer-shortcuts">Shortcuts: <kbd>1</kbd>&ndash;<kbd>4</kbd> Tabs &middot; <kbd>/</kbd> Search Ticker</span>
+        </div>
+    </footer>
+
+    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+    <script type="module" src="js/simpleApp.js"></script>
+</body>
+</html>

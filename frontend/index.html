@@ -38,6 +38,12 @@
             </div>
 
             <div class="topbar-controls">
+                <!-- Option 2 Dual-Surface Mode Switcher -->
+                <div class="surface-switch" role="navigation" aria-label="Interface mode">
+                    <a href="/simple" class="surface-pill" title="Switch to simplified Guided Investor view">Guided</a>
+                    <a href="/" class="surface-pill active">Quant Pro</a>
+                </div>
+
                 <div class="dataset-picker">
                     <label for="dataset-select" class="sr-only">Active Dataset</label>
                     <span class="picker-label">SERIES</span>
@@ -78,6 +84,7 @@
                 <button type="button" id="open-upload-btn" class="btn btn-secondary btn-sm">CSV</button>
                 <button type="button" id="open-runs-btn" class="btn btn-secondary btn-sm">Runs &amp; Alerts</button>
                 <button type="button" id="open-copilot-btn" class="btn btn-primary btn-sm" title="Grounded AI Quant Copilot (Ctrl+J)">Copilot</button>
+                <button type="button" id="open-account-btn" class="btn btn-secondary btn-sm" title="Sign in for private portfolios &amp; watchlists">Account</button>
                 <button type="button" id="export-memo-btn" class="btn btn-ghost btn-sm" title="Export Markdown Research Tear Sheet">Memo .md</button>
                 <button type="button" id="export-report-btn" class="btn btn-ghost btn-sm" title="Download current model snapshot as JSON">JSON</button>
                 <button type="button" id="theme-toggle-btn" class="btn btn-ghost btn-sm" title="Toggle Dark Terminal / Editorial Light Desk">Light</button>
@@ -89,6 +96,13 @@
             </div>
         </div>
     </header>
+
+    <!-- Live Market Pulse Tape (Synced Watchlist) -->
+    <section class="pulse-tape" aria-label="Live market pulse tape">
+        <div class="pulse-tape-inner" id="pro-pulse-tape">
+            <span class="mono muted-sm">Loading market tape...</span>
+        </div>
+    </section>
 
     <!-- Persistent Model Parameter Strip -->
     <section class="control-ribbon" aria-label="Model parameters">
@@ -469,7 +483,10 @@
                         <div class="field">
                             <div class="control-label-row">
                                 <label for="pv-pos-dataset">Asset / Series</label>
-                                <button type="button" id="pv-lookup-ticker-btn" class="btn-link-xs mono">+ Lookup New Ticker</button>
+                                <div class="inline-form-tight" style="gap:10px">
+                                    <button type="button" id="pv-lookup-ticker-btn" class="btn-link-xs mono">+ Lookup Ticker</button>
+                                    <button type="button" id="pv-import-broker-btn" class="btn-link-xs mono">+ Import CSV</button>
+                                </div>
                             </div>
                             <select id="pv-pos-dataset" class="input-field input-sm"></select>
                         </div>
@@ -1539,6 +1556,66 @@
         <div class="modal-card cmd-card">
             <input type="text" id="cmd-search-input" class="cmd-input" placeholder="Type a command, tab, regime mode, or export..." autocomplete="off" />
             <div id="cmd-results-list" class="cmd-list"></div>
+        </div>
+    </div>
+
+    <!-- Phase 11: Account Sign-In / Register Modal -->
+    <div class="modal-backdrop hidden" id="pro-auth-modal" role="dialog" aria-modal="true" aria-labelledby="pro-auth-title">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3 id="pro-auth-title">Account &amp; Private Workspace</h3>
+                    <p class="panel-subtitle">Isolate your portfolios, watchlists &amp; paper desks per account</p>
+                </div>
+                <button type="button" class="icon-close" id="close-pro-auth">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div id="pro-auth-signed-in" class="hidden">
+                    <div class="methodology-box" style="margin-bottom:12px">
+                        Signed in as <strong id="pro-auth-name">--</strong> (<span class="mono" id="pro-auth-email">--</span>) · workspace <code id="pro-auth-ws">--</code>.
+                    </div>
+                    <button type="button" id="pro-auth-logout-btn" class="btn btn-secondary btn-full">Sign Out</button>
+                </div>
+                <form id="pro-auth-form" class="stack-form">
+                    <div class="segmented" id="pro-auth-tabs">
+                        <button type="button" class="seg-btn active" data-pamode="login">Sign In</button>
+                        <button type="button" class="seg-btn" data-pamode="register">Create Account</button>
+                    </div>
+                    <div class="field hidden" id="pro-auth-name-field">
+                        <label for="pro-auth-name-in">Display Name</label>
+                        <input type="text" id="pro-auth-name-in" class="input-field" placeholder="e.g. Quant PM" />
+                    </div>
+                    <div class="field">
+                        <label for="pro-auth-email-in">Email</label>
+                        <input type="email" id="pro-auth-email-in" class="input-field" placeholder="you@example.com" required />
+                    </div>
+                    <div class="field">
+                        <label for="pro-auth-pass-in">Password (min 6 chars)</label>
+                        <input type="password" id="pro-auth-pass-in" class="input-field" minlength="6" required />
+                    </div>
+                    <button type="submit" id="pro-auth-submit" class="btn btn-primary btn-full">Sign In</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Phase 12: Brokerage Holdings CSV Import Modal -->
+    <div class="modal-backdrop hidden" id="pro-broker-modal" role="dialog" aria-modal="true" aria-labelledby="pro-broker-title">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3 id="pro-broker-title">Import Brokerage Holdings CSV</h3>
+                    <p class="panel-subtitle">Auto-detects Fidelity, Schwab, Robinhood, IBKR or generic Symbol/Shares/Cost CSVs</p>
+                </div>
+                <button type="button" class="icon-close" id="close-pro-broker">&times;</button>
+            </div>
+            <div class="modal-body">
+                <textarea id="pro-broker-csv" class="input-field mono" rows="7" placeholder="Symbol,Shares,Avg Cost&#10;AAPL,20,210.50&#10;NVDA,15,120.00&#10;TLT,40,95.00"></textarea>
+                <div class="modal-footer" style="padding:0;border:none">
+                    <button type="button" class="btn btn-ghost" id="cancel-pro-broker">Cancel</button>
+                    <button type="button" class="btn btn-primary" id="confirm-pro-broker">Import Holdings</button>
+                </div>
+            </div>
         </div>
     </div>
 

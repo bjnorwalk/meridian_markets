@@ -23,7 +23,7 @@ function buildQuery(params = {}) {
 }
 
 async function requestJson(path, options = {}) {
-    const res = await fetch(`${API_BASE}${path}`, options);
+    const res = await fetch(`${API_BASE}${path}`, { credentials: "same-origin", ...options });
     let data = null;
     try {
         data = await res.json();
@@ -107,6 +107,20 @@ export const applyPortfolioTemplate = (payload) => postJson("/api/portfolio/temp
 export const upsertPortfolioPosition = (payload) => postJson("/api/portfolio/position", payload);
 export const removePortfolioPosition = (payload) => postJson("/api/portfolio/position/delete", payload);
 export const executePortfolioRebalance = (payload) => postJson("/api/portfolio/rebalance", payload);
+
+// Phase 11 & 12: Auth, Watchlist, Live Context, Crash Test, DCA & Guided Surface
+export const fetchAuthMe = () => requestJson("/api/auth/me");
+export const registerUser = (payload) => postJson("/api/auth/register", payload);
+export const loginUser = (payload) => postJson("/api/auth/login", payload);
+export const logoutUser = () => postJson("/api/auth/logout", {});
+export const fetchWatchlist = () => requestJson("/api/watchlist");
+export const addWatchlistSymbol = (payload) => postJson("/api/watchlist", payload);
+export const removeWatchlistSymbol = (symbol) => postJson("/api/watchlist/remove", { symbol });
+export const fetchTickerContext = (params) => requestJson(`/api/ticker/context${buildQuery(params)}`);
+export const fetchSimplePulse = (params) => requestJson(`/api/simple/pulse${buildQuery(params)}`);
+export const fetchPortfolioCrashTest = (payload) => postJson("/api/portfolio/crash-test", payload);
+export const fetchPortfolioDcaPlan = (payload) => postJson("/api/portfolio/dca-plan", payload);
+export const importPortfolioCsv = (payload) => postJson("/api/portfolio/import-csv", payload);
 
 export function fmtPct(val, decimals = 2, signed = false) {
     if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";

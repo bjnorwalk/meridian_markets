@@ -95,6 +95,19 @@ def get_openapi_spec() -> Dict[str, Any]:
             "/api/portfolio/position": {"post": {"summary": "Add/update a holding (shares & avg cost) or adjust cash balance", "responses": {"200": {"description": "Updated portfolio"}}}},
             "/api/portfolio/position/delete": {"post": {"summary": "Close or remove a position from the active portfolio", "responses": {"200": {"description": "Updated portfolio"}}}},
             "/api/portfolio/rebalance": {"post": {"summary": "Execute regime-optimal rebalance orders and log fills to the trade blotter", "responses": {"200": {"description": "Rebalance execution result"}}}},
+            "/api/portfolio/crash-test": {"post": {"summary": "Phase 12: Estimate dollar & % drawdown across 5 historical stress scenarios", "responses": {"200": {"description": "Crash test matrix"}}}},
+            "/api/portfolio/dca-plan": {"post": {"summary": "Phase 12: Markov regime-switching multi-year DCA & wealth goal Monte Carlo", "responses": {"200": {"description": "DCA projection"}}}},
+            "/api/portfolio/import-csv": {"post": {"summary": "Phase 12: Import holdings from Fidelity/Schwab/Robinhood/IBKR/generic CSV", "responses": {"200": {"description": "Imported holdings"}}}},
+            "/api/auth/register": {"post": {"summary": "Phase 11: Register an isolated user account with salted PBKDF2 password", "responses": {"200": {"description": "User + session"}}}},
+            "/api/auth/login": {"post": {"summary": "Phase 11: Sign in and receive an HttpOnly session token", "responses": {"200": {"description": "User + session"}}}},
+            "/api/auth/me": {"get": {"summary": "Phase 11: Inspect current authenticated user session", "responses": {"200": {"description": "Auth state"}}}},
+            "/api/auth/logout": {"post": {"summary": "Phase 11: Invalidate active user session", "responses": {"200": {"description": "Logged out"}}}},
+            "/api/watchlist": {
+                "get": {"summary": "Phase 11: Get persistent user watchlist with sparklines & risk tiers", "responses": {"200": {"description": "Watchlist"}}},
+                "post": {"summary": "Phase 11: Pin a symbol to the user's persistent watchlist", "responses": {"200": {"description": "Updated watchlist"}}},
+            },
+            "/api/ticker/context": {"get": {"summary": "Phase 11: 52-week range, risk tier & live Yahoo Finance news headlines", "responses": {"200": {"description": "Ticker context"}}}},
+            "/api/simple/pulse": {"get": {"summary": "Phase 12: Guided Everyday Investor Market Weather, outlook & news", "responses": {"200": {"description": "Guided pulse payload"}}}},
         },
     }
 

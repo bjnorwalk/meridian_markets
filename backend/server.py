@@ -17,9 +17,13 @@ import mimetypes
 import os
 import re
 import sys
+import threading
+import time
+from collections import deque
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict
-from urllib.parse import parse_qs, urlparse
+from typing import Any, Deque, Dict, Optional
+from urllib.parse import parse_qs, unquote, urlparse
 
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 if BACKEND_DIR not in sys.path:
@@ -42,15 +46,82 @@ def _query_to_dict(query_string: str) -> Dict[str, Any]:
     return {k: v[-1] for k, v in parsed.items() if v}
 
 
-class QuantDashboardHandler(BaseHTTPRequestHandler):
-    """HTTP handler serving the full REST API, OpenAPI explorer, and static frontend."""
+class SlidingWindowRateLimiter:
+    """Thread-safe per-IP sliding-window rate limiter for production hardening."""
 
-    server_version = "RegimeQuantTerminal/3.0"
+    def __init__(self, max_requests: int = 240, window_seconds: float = 60.0) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._lock = threading.Lock()
+        self._buckets: Dict[str, Deque[float]] = {}
+
+    def allow(self, key: str, limit_override: Optional[int] = None) -> tuple[bool, int]:
+        cap = limit_override or self.max_requests
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            q = self._buckets.setdefault(key, deque())
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= cap:
+                return False, 0
+            q.append(now)
+            return True, max(0, cap - len(q))
+
+
+RATE_LIMITER = SlidingWindowRateLimiter(max_requests=300, window_seconds=60.0)
+
+
+class QuantDashboardHandler(BaseHTTPRequestHandler):
+    """HTTP handler serving the full REST API, OpenAPI explorer, Guided & Pro frontends."""
+
+    server_version = "RegimeQuantTerminal/8.0"
 
     def log_message(self, format: str, *args: Any) -> None:
         sys.stderr.write(f"[HTTP] {self.address_string()} - {format % args}\n")
 
-    def _send_json(self, status: int, payload: Dict[str, Any]) -> None:
+    def _extract_session_token(self) -> Optional[str]:
+        hdr = self.headers.get("X-Session-Token")
+        if hdr and hdr.strip():
+            return hdr.strip()
+        auth_hdr = self.headers.get("Authorization") or ""
+        if auth_hdr.lower().startswith("bearer "):
+            return auth_hdr[7:].strip()
+        cookie_hdr = self.headers.get("Cookie")
+        if cookie_hdr:
+            try:
+                c = SimpleCookie()
+                c.load(cookie_hdr)
+                if "regime_session" in c:
+                    return c["regime_session"].value
+            except Exception:
+                pass
+        return None
+
+    def _client_ip(self) -> str:
+        fwd = self.headers.get("X-Forwarded-For")
+        if fwd:
+            return fwd.split(",")[0].strip()
+        return self.client_address[0] if self.client_address else "local"
+
+    def _check_rate_limit(self, path: str) -> bool:
+        if not path.startswith("/api/"):
+            return True
+        is_heavy = path in ("/api/fetch", "/api/backtest/robustness", "/api/copula-mc", "/api/auth/login", "/api/auth/register")
+        cap = 60 if is_heavy else 300
+        ok, remaining = RATE_LIMITER.allow(f"{self._client_ip()}:{'h' if is_heavy else 'g'}", limit_override=cap)
+        if not ok:
+            self._send_json(429, {"error": "Rate limit exceeded. Please wait a moment and try again."})
+            return False
+        self._last_rl_remaining = remaining
+        return True
+
+    def _send_json(
+        self,
+        status: int,
+        payload: Dict[str, Any],
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
         # Strict allow_nan=False enforces Global Gate #3 on every single API response
         raw = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
         self.send_response(status)
@@ -58,8 +129,13 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Workspace-ID, X-API-Key")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Workspace-ID, X-API-Key, X-Session-Token, Authorization")
         self.send_header("Cache-Control", "no-store")
+        if hasattr(self, "_last_rl_remaining"):
+            self.send_header("X-RateLimit-Remaining", str(self._last_rl_remaining))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(raw)
 
@@ -73,8 +149,10 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
 
     def _serve_static(self, req_path: str) -> None:
         rel = req_path.lstrip("/")
-        if not rel or rel == "/":
+        if not rel or rel in ("/", "terminal", "terminal/", "pro", "pro/"):
             rel = "index.html"
+        elif rel in ("simple", "simple/", "guided", "guided/"):
+            rel = "simple.html"
         target = os.path.abspath(os.path.join(FRONTEND_DIR, rel))
         if not target.startswith(FRONTEND_DIR) or not os.path.isfile(target):
             self._send_json(404, {"error": f"Resource not found: {req_path}"})
@@ -116,6 +194,11 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
     def _resolve_workspace(self, min_role: str = "viewer") -> tuple[int, str, str | None]:
         ws_hdr = self.headers.get("X-Workspace-ID")
         key_hdr = self.headers.get("X-API-Key")
+        # If signed in with a user session and not explicitly targeting an enterprise API workspace, isolate to user_<id>
+        if not ws_hdr and not key_hdr:
+            user = api_service.REGISTRY.users.resolve_session(self._extract_session_token())
+            if user is not None:
+                return 200, str(user["workspace_id"]), None
         status, ws_id, _, err = api_service.REGISTRY.auth.resolve_request_context(
             workspace_header=ws_hdr, api_key_header=key_hdr, min_role=min_role
         )
@@ -125,16 +208,35 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Workspace-ID, X-API-Key")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Workspace-ID, X-API-Key, X-Session-Token, Authorization")
         self.end_headers()
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
         params = _query_to_dict(parsed.query)
+        if not self._check_rate_limit(path):
+            return
 
         if path in ("/api/health", "/health"):
-            self._send_json(200, {"status": "ok", "version": "7.0"})
+            self._send_json(200, {"status": "ok", "version": "8.0"})
+        elif path == "/api/auth/me":
+            self._send_json(*api_service.handle_auth_me(self._extract_session_token()))
+        elif path == "/api/watchlist":
+            st, ws_id, err = self._resolve_workspace("viewer")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            allow_net = str(params.get("allow_network", "true")).lower() not in ("0", "false", "no")
+            self._send_json(*api_service.handle_watchlist_get(workspace_id=ws_id, allow_network=allow_net))
+        elif path == "/api/ticker/context":
+            self._send_json(*api_service.handle_ticker_context(params))
+        elif path == "/api/simple/pulse":
+            st, ws_id, err = self._resolve_workspace("viewer")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_simple_pulse(params, workspace_id=ws_id))
         elif path == "/api/openapi.json":
             self._send_json(200, get_openapi_spec())
         elif path in ("/api/docs", "/docs"):
@@ -186,6 +288,8 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        if not self._check_rate_limit(path):
+            return
         try:
             body = self._read_json_body()
         except OverflowError as exc:
@@ -193,6 +297,56 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             return
         except Exception:
             self._send_json(400, {"error": "Invalid JSON body."})
+            return
+
+        if path == "/api/auth/register":
+            st, res = api_service.handle_auth_register(body)
+            hdrs = {"Set-Cookie": f"regime_session={res['session_token']}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"} if st == 200 else None
+            self._send_json(st, res, extra_headers=hdrs)
+            return
+        elif path == "/api/auth/login":
+            st, res = api_service.handle_auth_login(body)
+            hdrs = {"Set-Cookie": f"regime_session={res['session_token']}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"} if st == 200 else None
+            self._send_json(st, res, extra_headers=hdrs)
+            return
+        elif path == "/api/auth/logout":
+            st, res = api_service.handle_auth_logout(self._extract_session_token())
+            self._send_json(st, res, extra_headers={"Set-Cookie": "regime_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+            return
+        elif path == "/api/watchlist":
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_watchlist_add(body, workspace_id=ws_id))
+            return
+        elif path == "/api/watchlist/remove":
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_watchlist_remove(str(body.get("symbol") or ""), workspace_id=ws_id))
+            return
+        elif path == "/api/portfolio/crash-test":
+            st, ws_id, err = self._resolve_workspace("viewer")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_portfolio_crash_test(body, workspace_id=ws_id))
+            return
+        elif path == "/api/portfolio/dca-plan":
+            st, ws_id, err = self._resolve_workspace("viewer")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_portfolio_dca_plan(body, workspace_id=ws_id))
+            return
+        elif path == "/api/portfolio/import-csv":
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_portfolio_import_csv(body, workspace_id=ws_id))
             return
 
         if path in ("/api/predict", "/predict"):
@@ -326,6 +480,14 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(st, {"error": err})
                 return
             self._send_json(*api_service.handle_portfolio_delete(int(m_pf.group(1)), workspace_id=ws_id))
+            return
+        if path.startswith("/api/watchlist/"):
+            st, ws_id, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            sym = unquote(path.split("/api/watchlist/", 1)[1].strip("/"))
+            self._send_json(*api_service.handle_watchlist_remove(sym, workspace_id=ws_id))
             return
         self._send_json(404, {"error": f"Unknown DELETE endpoint: {path}"})
 
