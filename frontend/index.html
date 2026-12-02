@@ -11,7 +11,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
     <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 </head>
-<body class="regime-aura has-te-rail">
+<body class="regime-aura has-te-rail deck-mode-bottom">
     <!-- Subtle Ambient Cyber-Sigil Geometric Watermark -->
     <svg class="ambient-sigil" viewBox="0 0 600 600" aria-hidden="true">
         <g fill="none" stroke="currentColor" stroke-width="0.65">
@@ -155,6 +155,11 @@
         <div class="te-rail-spacer"></div>
         <div class="te-rail-divider"></div>
         <div class="te-rail-group">
+            <button type="button" class="te-rail-btn" id="rail-deck-btn" data-tooltip="Controls & Dial Pane (D)" aria-label="Toggle Controls and Dial Instrument Pane">
+                <span class="te-led"></span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><line x1="12" y1="12" x2="16.5" y2="7.5" /><circle cx="12" cy="12" r="1.5" fill="currentColor" /></svg>
+                <span class="te-rail-key">CTL</span>
+            </button>
             <button type="button" class="te-rail-btn" id="rail-split-btn" data-tooltip="Split-View · Pin Portfolio (S)" aria-label="Toggle Split View">
                 <span class="te-led"></span>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1" /><line x1="12" y1="4" x2="12" y2="20" /></svg>
@@ -176,88 +181,6 @@
     </section>
 
     <main class="workspace" id="pro-workspace">
-        <!-- v10.1 In-Flow Machined Hardware Instrument Console (Zero Overlap at Any Window Size) -->
-        <section class="te-dock" id="te-dock" aria-label="Tactile model instrument deck">
-            <div class="te-dock-section te-knob-module" id="threshold-control-group" title="Drag vertically, scroll wheel, or use arrow keys to dial return threshold">
-                <div id="te-threshold-knob"></div>
-                <div class="te-knob-readout-col">
-                    <span class="te-dock-label">THR DIAL</span>
-                    <span class="te-knob-val" id="threshold-readout">&plusmn;0.50%</span>
-                    <input
-                        type="range"
-                        id="threshold-slider"
-                        class="sr-only"
-                        min="0.10"
-                        max="2.00"
-                        step="0.05"
-                        value="0.50"
-                        aria-label="Daily return threshold percentage"
-                    />
-                </div>
-            </div>
-
-            <div class="te-dock-sep"></div>
-
-            <div class="te-dock-section">
-                <div>
-                    <span class="te-dock-label" style="margin-bottom:3px">MODEL PAD</span>
-                    <div class="segmented" id="regime-mode-group" role="tablist" aria-label="Regime classification mode">
-                        <button type="button" class="seg-btn active" data-mode="returns_3" title="3-State Daily Return Threshold">3S</button>
-                        <button type="button" class="seg-btn" data-mode="returns_5" title="5-State Granular Return Threshold">5S</button>
-                        <button type="button" class="seg-btn" data-mode="volatility_4" title="4-State Volatility x Trend">V&times;T</button>
-                        <button type="button" class="seg-btn" data-mode="hmm_3" title="3-State Gaussian HMM (EM + Viterbi)">H3</button>
-                        <button type="button" class="seg-btn" data-mode="hmm_4" title="4-State Gaussian HMM (EM + Viterbi)">H4</button>
-                        <button type="button" class="seg-btn" data-mode="t_hmm_3" title="3-State Student-t Fat-Tail HMM">tH3</button>
-                        <button type="button" class="seg-btn" data-mode="t_hmm_4" title="4-State Student-t Fat-Tail HMM">tH4</button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="te-dock-sep"></div>
-
-            <div class="te-dock-section">
-                <div>
-                    <span class="te-dock-label" style="margin-bottom:3px">ERA WINDOW</span>
-                    <div class="era-pills" id="era-pills">
-                        <button type="button" class="era-pill active" data-era="all">All</button>
-                        <button type="button" class="era-pill" data-era="5y">5Y</button>
-                        <button type="button" class="era-pill" data-era="3y">3Y</button>
-                        <button type="button" class="era-pill" data-era="1y">1Y</button>
-                        <button type="button" class="era-pill" data-era="covid">COVID</button>
-                        <button type="button" class="era-pill" data-era="bear22">'22</button>
-                        <button type="button" class="era-pill" data-era="rally23">'23+</button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="te-dock-sep"></div>
-
-            <div class="te-dock-section">
-                <div class="te-date-popover-wrap" id="dock-date-wrap">
-                    <button type="button" class="te-switch" id="dock-date-btn" title="Custom Start / End Dates">DATES</button>
-                    <div class="te-date-popover hidden" id="dock-date-popover">
-                        <span class="te-dock-label">CUSTOM DATE WINDOW</span>
-                        <div class="date-inputs">
-                            <input type="date" id="start-date-input" class="date-input mono" aria-label="Start date" />
-                            <span class="date-sep">&rarr;</span>
-                            <input type="date" id="end-date-input" class="date-input mono" aria-label="End date" />
-                        </div>
-                    </div>
-                </div>
-                <button type="button" class="te-switch" id="sfx-toggle-btn" title="Toggle Web Audio mechanical encoder ticks (muted by default)">
-                    <span class="te-switch-led"></span>SFX
-                </button>
-                <button type="button" class="te-switch" id="dock-split-btn" title="Pin Portfolio side-by-side (S)">
-                    <span class="te-switch-led"></span>SPLIT
-                </button>
-                <div class="te-split-ratios hidden" id="split-ratio-group" aria-label="Split view layout ratio">
-                    <button type="button" class="te-ratio-btn active" data-split-ratio="50%">50:50</button>
-                    <button type="button" class="te-ratio-btn" data-split-ratio="60%">60:40</button>
-                    <button type="button" class="te-ratio-btn" data-split-ratio="40%">40:60</button>
-                </div>
-            </div>
-        </section>
-
         <!-- 6-Card KPI Telemetry Row -->
         <section class="kpi-grid" aria-label="Key market and Markov metrics">
             <article class="kpi-card">
@@ -1546,6 +1469,111 @@
         </section>
         </div><!-- /workspace-panels -->
     </main>
+
+    <!-- Click-away backdrop for Left-Side Instrument Drawer in Dual-Chrome Window mode -->
+    <div class="te-drawer-backdrop" id="te-drawer-backdrop" aria-hidden="true"></div>
+
+    <!-- Floating Mini Restore Pill when Bottom Dock is collapsed -->
+    <button type="button" class="te-dock-mini-pill" id="te-dock-mini-pill" title="Expand Teenage Engineering Instrument Deck (D)">
+        <span class="hero-live-pip"></span>
+        <span id="te-dock-mini-label">DIAL &plusmn;0.50% &middot; 3S</span>
+        <span>&#9652;</span>
+    </button>
+
+    <!-- v10.2 Adaptive Teenage Engineering Instrument Deck
+         Floating Bottom Glass Bar on Fullscreen (>=1360px) · Collapsible Left Hardware Pane on Dual Chrome Windows (<1360px) -->
+    <aside class="te-dock" id="te-dock" aria-label="Tactile model instrument deck">
+        <div class="te-dock-side-header">
+            <span class="te-dock-label" style="font-size:10px;color:var(--text-primary)">INSTRUMENT DECK</span>
+            <div style="display:flex;gap:5px;align-items:center">
+                <button type="button" class="te-switch" id="dock-to-bottom-btn" style="padding:3px 7px" title="Return deck to Floating Bottom Bar">&#8595; DOCK</button>
+                <button type="button" class="te-switch" id="dock-close-btn" style="padding:3px 7px" title="Collapse Left Pane (D)">&times;</button>
+            </div>
+        </div>
+
+        <div class="te-dock-section te-knob-module" id="threshold-control-group" title="Drag vertically, scroll wheel, or use arrow keys to dial return threshold">
+            <div id="te-threshold-knob"></div>
+            <div class="te-knob-readout-col">
+                <span class="te-dock-label">THR DIAL</span>
+                <span class="te-knob-val" id="threshold-readout">&plusmn;0.50%</span>
+                <input
+                    type="range"
+                    id="threshold-slider"
+                    class="sr-only"
+                    min="0.10"
+                    max="2.00"
+                    step="0.05"
+                    value="0.50"
+                    aria-label="Daily return threshold percentage"
+                />
+            </div>
+        </div>
+
+        <div class="te-dock-sep"></div>
+
+        <div class="te-dock-section">
+            <div>
+                <span class="te-dock-label" style="margin-bottom:4px">MODEL PAD</span>
+                <div class="segmented" id="regime-mode-group" role="tablist" aria-label="Regime classification mode">
+                    <button type="button" class="seg-btn active" data-mode="returns_3" title="3-State Daily Return Threshold">3S</button>
+                    <button type="button" class="seg-btn" data-mode="returns_5" title="5-State Granular Return Threshold">5S</button>
+                    <button type="button" class="seg-btn" data-mode="volatility_4" title="4-State Volatility x Trend">V&times;T</button>
+                    <button type="button" class="seg-btn" data-mode="hmm_3" title="3-State Gaussian HMM (EM + Viterbi)">H3</button>
+                    <button type="button" class="seg-btn" data-mode="hmm_4" title="4-State Gaussian HMM (EM + Viterbi)">H4</button>
+                    <button type="button" class="seg-btn" data-mode="t_hmm_3" title="3-State Student-t Fat-Tail HMM">tH3</button>
+                    <button type="button" class="seg-btn" data-mode="t_hmm_4" title="4-State Student-t Fat-Tail HMM">tH4</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="te-dock-sep"></div>
+
+        <div class="te-dock-section">
+            <div>
+                <span class="te-dock-label" style="margin-bottom:4px">ERA WINDOW</span>
+                <div class="era-pills" id="era-pills">
+                    <button type="button" class="era-pill active" data-era="all">All</button>
+                    <button type="button" class="era-pill" data-era="5y">5Y</button>
+                    <button type="button" class="era-pill" data-era="3y">3Y</button>
+                    <button type="button" class="era-pill" data-era="1y">1Y</button>
+                    <button type="button" class="era-pill" data-era="covid">COVID</button>
+                    <button type="button" class="era-pill" data-era="bear22">'22</button>
+                    <button type="button" class="era-pill" data-era="rally23">'23+</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="te-dock-sep"></div>
+
+        <div class="te-dock-section">
+            <div class="te-date-popover-wrap" id="dock-date-wrap">
+                <button type="button" class="te-switch" id="dock-date-btn" title="Custom Start / End Dates">DATES</button>
+                <div class="te-date-popover hidden" id="dock-date-popover">
+                    <span class="te-dock-label">CUSTOM DATE WINDOW</span>
+                    <div class="date-inputs">
+                        <input type="date" id="start-date-input" class="date-input mono" aria-label="Start date" />
+                        <span class="date-sep">&rarr;</span>
+                        <input type="date" id="end-date-input" class="date-input mono" aria-label="End date" />
+                    </div>
+                </div>
+            </div>
+            <div class="te-dock-switches-row">
+                <button type="button" class="te-switch" id="sfx-toggle-btn" title="Toggle Web Audio mechanical encoder ticks (muted by default)">
+                    <span class="te-switch-led"></span>SFX
+                </button>
+                <button type="button" class="te-switch" id="dock-split-btn" title="Pin Portfolio side-by-side (S)">
+                    <span class="te-switch-led"></span>SPLIT
+                </button>
+                <button type="button" class="te-switch" id="dock-mode-btn" title="Move Instrument Deck into Collapsible Left Pane (D)">SIDE</button>
+                <button type="button" class="te-switch" id="dock-collapse-btn" title="Minimize Floating Dock">&#9662;</button>
+            </div>
+            <div class="te-split-ratios hidden" id="split-ratio-group" aria-label="Split view layout ratio">
+                <button type="button" class="te-ratio-btn active" data-split-ratio="50%">50:50</button>
+                <button type="button" class="te-ratio-btn" data-split-ratio="60%">60:40</button>
+                <button type="button" class="te-ratio-btn" data-split-ratio="40%">40:60</button>
+            </div>
+        </div>
+    </aside>
 
     <!-- Phase 9: Slide-Out Grounded AI Quant Copilot Drawer -->
     <aside class="copilot-drawer hidden" id="copilot-drawer" aria-label="Grounded AI Quant Copilot">
