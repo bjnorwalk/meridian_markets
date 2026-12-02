@@ -9,6 +9,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="styles.css" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+    <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 </head>
 <body class="surface-guided regime-aura">
     <!-- Ambient Geometric Sigil Watermark -->
@@ -65,7 +66,10 @@
                     </div>
                 </div>
 
-                <button type="button" id="simple-aura-btn" class="btn btn-ghost btn-sm aura-btn active" title="Toggle Living Regime Aura">Aura</button>
+                <button type="button" id="simple-sfx-btn" class="te-switch" title="Toggle mechanical click sounds (muted by default)">
+                    <span class="te-switch-led"></span>SFX
+                </button>
+                <button type="button" id="simple-aura-btn" class="btn btn-ghost btn-sm aura-btn active" title="Toggle Living WebGL Weather Shader &amp; Aura">Aura</button>
                 <button type="button" id="simple-account-btn" class="btn btn-secondary btn-sm">Sign In</button>
                 <button type="button" id="simple-theme-btn" class="btn btn-ghost btn-sm">Swiss Light</button>
             </div>
@@ -99,8 +103,9 @@
         <!-- SIMPLE TAB 1: MARKET WEATHER PULSE -->
         <section class="tab-panel active" id="spanel-pulse" role="tabpanel">
             <div class="grid-12">
-                <!-- Plain-English Market Weather Hero -->
+                <!-- Plain-English Market Weather Hero with Live WebGL Fluid Shader -->
                 <article class="panel span-12 weather-hero" id="weather-hero-card">
+                    <canvas id="simple-regime-shader" class="hero-shader-canvas" aria-hidden="true"></canvas>
                     <div class="weather-hero-left">
                         <div class="control-label">CURRENT MARKET WEATHER · <span id="w-asset-name" class="mono">S&amp;P 500</span></div>
                         <h1 class="weather-title" id="w-title">Loading market conditions...</h1>
@@ -140,7 +145,8 @@
                             <button type="button" class="era-pill" data-sera="all">All</button>
                         </div>
                     </div>
-                    <div class="chart-box chart-box-lg">
+                    <div id="simple-lw-container" class="simple-lw-wrap"></div>
+                    <div class="chart-box chart-box-lg hidden" id="simple-fallback-chart-wrap">
                         <canvas id="simple-price-chart"></canvas>
                     </div>
                     <div class="range-52w-bar" id="w-52w-wrap">
@@ -169,6 +175,11 @@
         <!-- SIMPLE TAB 2: MY PORTFOLIO, HEALTH SCORE & CRASH TEST -->
         <section class="tab-panel" id="spanel-portfolio" role="tabpanel">
             <div class="grid-12">
+                <!-- Track Alpha: Edward Tufte Inline Sentence Sparklines Narrative -->
+                <article class="tufte-banner span-12" id="sp-tufte-story">
+                    Synthesizing your portfolio trajectory and crash resilience...
+                </article>
+
                 <!-- Health Score + Valuation Hero -->
                 <article class="panel span-4 health-hero">
                     <div class="panel-header">
