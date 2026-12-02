@@ -3,14 +3,13 @@ FROM python:3.12-slim
 WORKDIR /app
 
 COPY backend/requirements.txt /app/backend/requirements.txt
-RUN pip install --no-cache-dir numpy pandas
+RUN pip install --no-cache-dir numpy pandas "psycopg[binary]"
 
 COPY backend /app/backend
 COPY frontend /app/frontend
 
 ENV HOST=0.0.0.0
 ENV PORT=5000
-ENV REGIME_DB_PATH=/app/backend/data/regime_terminal.db
 
 EXPOSE 5000
 

@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from data_feeds import _default_http_get, resolve_yahoo_symbol, sanitize_symbol
+from db_adapter import ensure_sqlite_parent_dir, open_database
 
 
 WATCHLIST_SCHEMA_SQL = """
@@ -143,22 +144,14 @@ class MarketContextManager:
         self._lock = threading.RLock()
         self._news_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self._quote_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
-        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+        ensure_sqlite_parent_dir(db_path)
         with self._connect() as conn:
             conn.executescript(WATCHLIST_SCHEMA_SQL)
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        try:
+    def _connect(self) -> Iterator[Any]:
+        with open_database(self.db_path) as conn:
             yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
 
     def ensure_default_watchlist(self, workspace_id: str = "default") -> None:
         with self._lock:

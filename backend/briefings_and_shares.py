@@ -38,6 +38,8 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import urlparse
 import urllib.request
 
+from db_adapter import ensure_sqlite_parent_dir, open_database
+
 
 PHASE14_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS briefing_config (
@@ -381,24 +383,15 @@ class BriefingAndShareManager:
     def __init__(self, db_path: str, secret_key: Optional[str] = None) -> None:
         self.db_path = db_path
         self._lock = threading.RLock()
-        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+        ensure_sqlite_parent_dir(db_path)
         with self._connect() as conn:
             conn.executescript(PHASE14_SCHEMA_SQL)
         self._secret = self._load_or_create_secret(secret_key)
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        try:
+    def _connect(self) -> Iterator[Any]:
+        with open_database(self.db_path) as conn:
             yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
 
     def _load_or_create_secret(self, explicit: Optional[str]) -> bytes:
         env_secret = (explicit or os.environ.get("REGIME_SHARE_SECRET") or "").strip()

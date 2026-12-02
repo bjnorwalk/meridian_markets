@@ -1,0 +1,32 @@
+{
+  "name": "REGIME — Market Weather & Quant Desk",
+  "short_name": "REGIME",
+  "description": "Quantitative Markov/HMM market weather, live portfolio health, crash tests, DCA wealth planning, and institutional terminal.",
+  "start_url": "/simple",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#090b0f",
+  "theme_color": "#090b0f",
+  "categories": ["finance", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/regime-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Guided Market Weather",
+      "short_name": "Guided",
+      "url": "/simple"
+    },
+    {
+      "name": "Quant Pro Terminal",
+      "short_name": "Quant Pro",
+      "url": "/"
+    }
+  ]
+}

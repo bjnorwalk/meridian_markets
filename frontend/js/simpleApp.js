@@ -44,6 +44,7 @@ import {
     hydrateMarketIntelStrip,
     startLiveQuoteStream,
 } from "./liveQuotes.js";
+import { initPwa } from "./pwa.js";
 import { RegimeFluidShader } from "./regimeShader.js";
 import {
     inlineSparklineSvg,
@@ -1187,6 +1188,7 @@ function wireSimpleEvents() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
+    initPwa();
     wireSimpleEvents();
     checkAndRenderSharedSnapshot();
     hydrateFredMacroStrip("simple-fred-strip");

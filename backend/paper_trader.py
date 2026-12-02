@@ -20,6 +20,8 @@ import threading
 import time
 from typing import Any, Dict, Iterator, List, Optional
 
+from db_adapter import ensure_sqlite_parent_dir, open_database
+
 
 PAPER_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS paper_portfolios (
@@ -159,23 +161,14 @@ class PaperTradingEngine:
         self.db_path = db_path
         self.broker = broker or create_default_broker()
         self._lock = threading.RLock()
-        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+        ensure_sqlite_parent_dir(db_path)
         with self._connect() as conn:
             conn.executescript(PAPER_SCHEMA_SQL)
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        try:
+    def _connect(self) -> Iterator[Any]:
+        with open_database(self.db_path) as conn:
             yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
 
     def create_portfolio(
         self,

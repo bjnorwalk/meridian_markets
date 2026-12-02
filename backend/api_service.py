@@ -66,6 +66,7 @@ from paper_trader import PaperTradingEngine
 from plugins import PLUGINS
 from portfolio_accounting import build_portfolio_accounting_report
 from portfolio_backtest import run_portfolio_backtest, run_robustness_audit
+from db_adapter import PersistentKVCache, get_database_status, resolve_database_target
 from portfolio_manager import PortfolioManager
 from realtime_providers import RealtimeMarketHub
 from reports import generate_markdown_tear_sheet
@@ -75,7 +76,7 @@ from user_auth import UserAuthManager
 
 
 class DatasetRegistry:
-    """Thread-safe dataset registry backed by SQLite persistence and LRU chain cache."""
+    """Thread-safe dataset registry backed by dual SQLite/PostgreSQL persistence and LRU chain cache."""
 
     def __init__(self, db_path: Optional[str] = None, cache_dir: Optional[str] = None) -> None:
         base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -84,13 +85,17 @@ class DatasetRegistry:
         self._chain_cache: "OrderedDict[Tuple[Any, ...], MarkovChain]" = OrderedDict()
         self._max_cache = 64
 
-        resolved_db = db_path or os.environ.get(
-            "REGIME_DB_PATH", os.path.join(base_dir, "data", "regime_terminal.db")
+        resolved_db = resolve_database_target(explicit=db_path, default_base_dir=base_dir)
+        self.db_target = resolved_db
+        data_dir_env = (os.environ.get("DATA_DIR") or "").strip()
+        resolved_cache = cache_dir or (
+            os.path.join(data_dir_env, "cache") if data_dir_env else os.path.join(base_dir, "data", "cache")
         )
-        resolved_cache = cache_dir or os.path.join(base_dir, "data", "cache")
         self.storage = TerminalStorage(resolved_db)
         self.feeds = MarketDataFeedManager(resolved_cache)
+        self.shared_kv_cache = PersistentKVCache(resolved_db)
         self.realtime = RealtimeMarketHub(self.feeds)
+        self.realtime.cache.attach_persistent_store(self.shared_kv_cache)
         self.paper = PaperTradingEngine(resolved_db)
         self.portfolios = PortfolioManager(resolved_db)
         self.auth = WorkspaceAuthManager(resolved_db)
@@ -1113,6 +1118,7 @@ def handle_data_status() -> Tuple[int, Dict[str, Any]]:
     return 200, {
         "all_core_live": all_live,
         "as_of_date": sp_meta.get("max_date", ""),
+        "database": get_database_status(REGISTRY.db_target),
         "providers": get_provider_status(),
         "quote_cache": REGISTRY.realtime.cache.stats(),
         "core_datasets": [
