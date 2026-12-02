@@ -10,6 +10,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: npm run check
+      - name: Verify frontend ES modules & assets
+        run: |
+          test -s frontend/index.html
+          test -s frontend/styles.css
+          for f in frontend/js/*.js; do
+            echo "Checking $f"
+            node --check "$f"
+          done
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install numerical dependencies
+        run: pip install numpy pandas
+      - name: Run full 43-test quantitative regression suite
+        run: python -m unittest discover -s backend/tests -v

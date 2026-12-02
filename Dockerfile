@@ -1,24 +1,20 @@
-FROM node:24-alpine AS build
+FROM python:3.12-slim
 
 WORKDIR /app
 
-COPY package.json package-lock.json ./
-RUN npm ci
+COPY backend/requirements.txt /app/backend/requirements.txt
+RUN pip install --no-cache-dir numpy pandas
 
-COPY . .
-RUN npm run build
+COPY backend /app/backend
+COPY frontend /app/frontend
 
-FROM node:24-alpine
-
-WORKDIR /app
 ENV HOST=0.0.0.0
+ENV PORT=5000
+ENV REGIME_DB_PATH=/app/backend/data/regime_terminal.db
 
-COPY package.json package-lock.json ./
-RUN npm ci --production
+EXPOSE 5000
 
-COPY --from=build /app/dist ./dist
-COPY server ./server
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health')"
 
-EXPOSE 5180
-
-CMD ["node", "server/start.mjs"]
+CMD ["python", "backend/server.py"]

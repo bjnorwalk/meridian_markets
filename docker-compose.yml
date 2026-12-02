@@ -1,0 +1,15 @@
+services:
+  regime-terminal:
+    build: .
+    ports:
+      - "5000:5000"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=5000
+      - REGIME_DB_PATH=/data/regime_terminal.db
+    volumes:
+      - regime_data:/data
+    restart: unless-stopped
+
+volumes:
+  regime_data:

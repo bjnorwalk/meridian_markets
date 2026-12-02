@@ -1,20 +1,25 @@
-# Dependencies and build output
-node_modules/
+# Python caches & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
 dist/
-*.tsbuildinfo
+build/
+.venv/
+venv/
 
-# Local configuration and databases
+# Runtime SQLite databases & downloaded feed caches
+backend/data/*.db
+backend/data/*.db-journal
+backend/data/*.db-wal
+backend/data/*.db-shm
+backend/data/cache/
+
+# Environment & OS artifacts
 .env
 .env.*
-!.env.example
-*.db
-*.sqlite
-*.sqlite3
-*.db-wal
-*.db-shm
-server/data/
-data/
-
-# Logs and operating system files
 *.log
 .DS_Store
+Thumbs.db
+node_modules/
