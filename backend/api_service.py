@@ -41,6 +41,13 @@ from hsmm import (
     run_bocpd,
     run_copula_msgarch_mc,
 )
+from investor_insights import (
+    compute_portfolio_health,
+    parse_brokerage_holdings_csv,
+    run_dca_goal_simulation,
+    run_portfolio_crash_test,
+)
+from market_context import COMPANION_FALLBACK_MAP, MarketContextManager, translate_market_weather
 from model import (
     MarkovChain,
     build_chain_from_dataframe,
@@ -56,6 +63,7 @@ from portfolio_manager import PortfolioManager
 from reports import generate_markdown_tear_sheet
 from storage import TerminalStorage
 from stress_test import run_shock_monte_carlo
+from user_auth import UserAuthManager
 
 
 class DatasetRegistry:
@@ -77,6 +85,8 @@ class DatasetRegistry:
         self.paper = PaperTradingEngine(resolved_db)
         self.portfolios = PortfolioManager(resolved_db)
         self.auth = WorkspaceAuthManager(resolved_db)
+        self.users = UserAuthManager(resolved_db)
+        self.context = MarketContextManager(resolved_db)
 
         self._load_default_and_persisted()
 
@@ -1161,8 +1171,10 @@ def handle_portfolio_overview(params: Dict[str, Any], workspace_id: str = "defau
             workspace_id=workspace_id,
         )
         portfolios_list = REGISTRY.portfolios.list_portfolios(workspace_id=workspace_id)
+        health = compute_portfolio_health(analysis)
         return 200, {
             "portfolios": portfolios_list,
+            "health": health,
             **analysis,
         }
     except ValueError as exc:
@@ -1293,6 +1305,225 @@ def handle_portfolio_rebalance(body: Dict[str, Any], workspace_id: str = "defaul
         return 200, {
             **res,
             "portfolios": portfolios_list,
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+# ---------------- Phase 11 & 12 Handlers (Auth, Watchlist, Context, Guided Investor) ----------------
+
+def handle_auth_register(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        res = REGISTRY.users.register(
+            email=str(body.get("email") or ""),
+            password=str(body.get("password") or ""),
+            display_name=str(body.get("display_name") or ""),
+        )
+        return 200, res
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_auth_login(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        res = REGISTRY.users.login(
+            email=str(body.get("email") or ""),
+            password=str(body.get("password") or ""),
+        )
+        return 200, res
+    except PermissionError as exc:
+        return 401, {"error": str(exc)}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_auth_me(session_token: Optional[str]) -> Tuple[int, Dict[str, Any]]:
+    user = REGISTRY.users.resolve_session(session_token)
+    return 200, {"authenticated": user is not None, "user": user}
+
+
+def handle_auth_logout(session_token: Optional[str]) -> Tuple[int, Dict[str, Any]]:
+    REGISTRY.users.logout(session_token)
+    return 200, {"logged_out": True}
+
+
+def handle_watchlist_get(workspace_id: str = "default", allow_network: bool = True) -> Tuple[int, Dict[str, Any]]:
+    avail = _all_available_datasets()
+    items = REGISTRY.context.get_watchlist_quotes(avail, workspace_id=workspace_id, allow_network=allow_network)
+    return 200, {"watchlist": items, "workspace_id": workspace_id}
+
+
+def handle_watchlist_add(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        sym = str(body.get("symbol") or "").strip()
+        label = str(body.get("label") or "").strip()
+        REGISTRY.context.add_symbol(sym, label=label, workspace_id=workspace_id)
+        return handle_watchlist_get(workspace_id=workspace_id, allow_network=bool(body.get("allow_network", True)))
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_watchlist_remove(symbol: str, workspace_id: str = "default", allow_network: bool = True) -> Tuple[int, Dict[str, Any]]:
+    try:
+        REGISTRY.context.remove_symbol(symbol, workspace_id=workspace_id)
+        return handle_watchlist_get(workspace_id=workspace_id, allow_network=allow_network)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_ticker_context(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        ds_id = str(params.get("dataset") or "").strip()
+        raw_sym = str(params.get("symbol") or "").strip()
+        df = None
+        display_name = ""
+        if ds_id:
+            try:
+                df, display_name = REGISTRY.get_dataset_df(ds_id)
+                if not raw_sym:
+                    raw_sym = "SP500" if ds_id == "sp500" else ds_id.replace("_macro", "").upper()
+            except ValueError:
+                pass
+        if not raw_sym:
+            raw_sym = "SP500"
+        allow_net = str(params.get("allow_network", "true")).lower() not in ("0", "false", "no")
+        ctx = REGISTRY.context.get_ticker_context(raw_sym, df=df, display_name=display_name, allow_network=allow_net)
+        return 200, ctx
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_simple_pulse(params: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    """Unified Guided Investor endpoint: Market Weather + simplified price series + live news."""
+    try:
+        p = _parse_model_params(params)
+        chain, meta = REGISTRY.get_chain(**p)
+        cur_state = str(chain.metadata.get("current_state") or chain.state_names[-1])
+        probs_10d = chain.next_state_probs(cur_state, 10)
+        top_state = chain.state_names[-1]
+        bull_prob = next((pr for nm, pr in probs_10d if nm == top_state), None)
+        vol_20d = float(chain.stats.get("current_vol_20d") or chain.stats.get("annualized_volatility") or 0.15)
+        weather = translate_market_weather(cur_state, chain.state_names, vol_20d, next_10d_bull_prob=bull_prob)
+
+        raw_sym = "SP500" if meta["id"] == "sp500" else meta["id"].replace("_macro", "").upper()
+        allow_net = str(params.get("allow_network", "true")).lower() not in ("0", "false", "no")
+        ticker_ctx = REGISTRY.context.get_ticker_context(raw_sym, df=meta["df"], display_name=meta["name"], allow_network=allow_net)
+
+        dash = chain.to_dashboard_payload(dataset_id=meta["id"], dataset_name=meta["name"])
+        return 200, {
+            "dataset": {"id": meta["id"], "name": meta["name"]},
+            "datasets": REGISTRY.list_datasets(),
+            "weather": weather,
+            "context": ticker_ctx,
+            "stats": dash["stats"],
+            "metadata": dash["metadata"],
+            "history": dash["history"],
+            "outlook_10d": [{"state": nm, "prob": round(pr, 4)} for nm, pr in probs_10d],
+            "recommendations": chain.get_recommendations(cur_state),
+            "workspace_id": workspace_id,
+        }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_crash_test(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        st, ov = handle_portfolio_overview(body, workspace_id=workspace_id)
+        if st != 200:
+            return st, ov
+        return 200, run_portfolio_crash_test(ov)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_dca_plan(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        p = _parse_model_params(body)
+        chain, _ = REGISTRY.get_chain(**p)
+        init_cap = body.get("initial_capital")
+        port_cagr = body.get("portfolio_cagr")
+        port_vol = body.get("portfolio_vol")
+
+        if init_cap in (None, "") or port_cagr in (None, ""):
+            st, ov = handle_portfolio_overview(body, workspace_id=workspace_id)
+            if st == 200:
+                if init_cap in (None, ""):
+                    init_cap = ov["summary"]["total_nav"]
+                if port_cagr in (None, ""):
+                    port_cagr = ov["summary"]["cagr"]
+                if port_vol in (None, ""):
+                    port_vol = ov["summary"]["annualized_volatility"]
+
+        res = run_dca_goal_simulation(
+            chain,
+            initial_capital=float(init_cap if init_cap not in (None, "") else 100000.0),
+            monthly_contribution=float(body.get("monthly_contribution", 500.0)),
+            years=int(body.get("years", 10)),
+            target_goal=float(body["target_goal"]) if body.get("target_goal") not in (None, "") else None,
+            portfolio_cagr=float(port_cagr) if port_cagr not in (None, "") else None,
+            portfolio_vol=float(port_vol) if port_vol not in (None, "") else None,
+            n_paths=int(body.get("n_paths", 500)),
+            seed=int(body.get("seed", 2026)),
+        )
+        return 200, res
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+
+def handle_portfolio_import_csv(body: Dict[str, Any], workspace_id: str = "default") -> Tuple[int, Dict[str, Any]]:
+    try:
+        csv_text = str(body.get("csv_text") or "")
+        rows = parse_brokerage_holdings_csv(csv_text)
+        avail = _all_available_datasets()
+        pid = int(body.get("portfolio_id") or REGISTRY.portfolios.ensure_default_portfolio(avail, workspace_id=workspace_id))
+        allow_fetch = bool(body.get("allow_fetch", True))
+
+        imported: List[str] = []
+        skipped: List[str] = []
+        for item in rows:
+            sym = item["symbol"]
+            slug = sym.lower().replace("^", "").replace("-", "_")
+            ds_id = None
+            if slug in avail:
+                ds_id = slug
+            elif sym in COMPANION_FALLBACK_MAP and COMPANION_FALLBACK_MAP[sym] in avail:
+                ds_id = COMPANION_FALLBACK_MAP[sym]
+            elif allow_fetch:
+                try:
+                    entry = REGISTRY.fetch_external_series(sym, source="auto", force_refresh=False)
+                    ds_id = entry["id"]
+                    avail = _all_available_datasets()
+                except Exception:
+                    ds_id = None
+
+            if ds_id and ds_id in avail:
+                df, ds_name = avail[ds_id]
+                latest_px = float(df["value"].iloc[-1])
+                latest_dt = df["observation_date"].iloc[-1].strftime("%Y-%m-%d")
+                REGISTRY.portfolios.upsert_position(
+                    portfolio_id=pid,
+                    dataset_id=ds_id,
+                    shares=item["shares"],
+                    avg_cost=item["avg_cost"] or latest_px,
+                    trade_date=latest_dt,
+                    dataset_name=ds_name,
+                    workspace_id=workspace_id,
+                )
+                imported.append(sym)
+            else:
+                skipped.append(sym)
+
+        if not imported:
+            raise ValueError(f"None of the symbols in CSV could be matched or fetched: {', '.join(skipped)}")
+
+        st, ov = handle_portfolio_overview({**body, "portfolio_id": pid}, workspace_id=workspace_id)
+        if st != 200:
+            return st, ov
+        return 200, {
+            "imported_symbols": imported,
+            "skipped_symbols": skipped,
+            "imported_count": len(imported),
+            **ov,
         }
     except ValueError as exc:
         return 400, {"error": str(exc)}

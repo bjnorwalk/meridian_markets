@@ -25,6 +25,7 @@ import {
     evaluateAlerts,
     executePortfolioRebalance,
     fetchAlerts,
+    fetchAuthMe,
     fetchBacktest,
     fetchCrossMarket,
     fetchDashboard,
@@ -47,11 +48,16 @@ import {
     fetchRobustnessAudit,
     fetchShockMonteCarlo,
     fetchVolSurface,
+    fetchWatchlist,
     fmtCurrency,
     fmtNum,
     fmtPct,
     hexToRgba,
+    importPortfolioCsv,
+    loginUser,
+    logoutUser,
     rebalancePaperPortfolio,
+    registerUser,
     removePortfolioPosition,
     replayLineage,
     resetPaperPortfolio,
@@ -1351,6 +1357,7 @@ function wireCommandPalette(actions) {
         { label: "Model: Student-t HMM-3 (Heavy-Tail EM)", hint: "v4.0", run: () => selectRegimeMode("t_hmm_3") },
         { label: "Model: Student-t HMM-4 (Heavy-Tail EM)", hint: "v4.0", run: () => selectRegimeMode("t_hmm_4") },
         { label: "Open Grounded AI Quant Copilot", hint: "Ctrl+J", run: () => actions.openCopilot() },
+        { label: "Switch to Simplified Guided Investor View", hint: "/simple", run: () => { window.location.href = "/simple"; } },
         { label: "Lookup / Fetch Live Ticker (NVDA, AAPL, BTC...)", hint: "/", run: () => actions.openTickerLookup() },
         { label: "Toggle Dark / Light Theme", hint: "Theme", run: () => applyTheme(document.body.classList.contains("theme-light") ? "dark" : "light") },
         { label: "Open Saved Runs & Alerts (SQLite)", hint: "Modal", run: () => actions.openRuns() },
@@ -1591,6 +1598,146 @@ function wireEvents() {
         window.scrollTo({ top: 0, behavior: "smooth" });
         openTickerLookup();
     });
+
+    // Phase 11 & 12: Live Market Pulse Tape, Account Auth Modal & Brokerage CSV Import
+    const refreshProPulseTape = async () => {
+        const tape = document.getElementById("pro-pulse-tape");
+        if (!tape) return;
+        try {
+            const res = await fetchWatchlist();
+            const items = res.watchlist || [];
+            tape.innerHTML = items
+                .map((it) => {
+                    const cls = (it.day_change_pct ?? 0) >= 0 ? "pos" : "neg";
+                    return `<button type="button" class="tape-pill" data-pt-sym="${it.symbol}" data-pt-ds="${it.dataset_id || ""}">
+                        <span class="mono tape-sym">${it.symbol}</span>
+                        <span class="mono tape-px">${it.price > 0 ? fmtNum(it.price, 2) : "--"}</span>
+                        <span class="mono ${cls}">${fmtPct(it.day_change_pct, 2, true)}</span>
+                    </button>`;
+                })
+                .join("");
+            tape.querySelectorAll(".tape-pill").forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    const dsId = btn.getAttribute("data-pt-ds");
+                    const sym = btn.getAttribute("data-pt-sym");
+                    if (dsId) {
+                        state.dataset = dsId;
+                        state.era = "all";
+                        state.startDate = "";
+                        state.endDate = "";
+                        refreshDashboard(true);
+                    } else if (sym) {
+                        executeTickerFetch(sym);
+                    }
+                });
+            });
+        } catch {
+            // Keep non-blocking
+        }
+    };
+
+    const proAuthModal = document.getElementById("pro-auth-modal");
+    const openAccountBtn = document.getElementById("open-account-btn");
+    let proAuthMode = "login";
+
+    const syncProAuthUi = async () => {
+        try {
+            const me = await fetchAuthMe();
+            const u = me.user || null;
+            if (u) {
+                if (openAccountBtn) openAccountBtn.textContent = u.display_name;
+                document.getElementById("pro-auth-signed-in")?.classList.remove("hidden");
+                document.getElementById("pro-auth-form")?.classList.add("hidden");
+                document.getElementById("pro-auth-name").textContent = u.display_name;
+                document.getElementById("pro-auth-email").textContent = u.email;
+                document.getElementById("pro-auth-ws").textContent = u.workspace_id;
+            } else {
+                if (openAccountBtn) openAccountBtn.textContent = "Account";
+                document.getElementById("pro-auth-signed-in")?.classList.add("hidden");
+                document.getElementById("pro-auth-form")?.classList.remove("hidden");
+            }
+        } catch {
+            // ignore
+        }
+    };
+
+    openAccountBtn?.addEventListener("click", () => proAuthModal?.classList.remove("hidden"));
+    document.getElementById("close-pro-auth")?.addEventListener("click", () => proAuthModal?.classList.add("hidden"));
+    proAuthModal?.addEventListener("click", (e) => { if (e.target === proAuthModal) proAuthModal.classList.add("hidden"); });
+
+    document.querySelectorAll("#pro-auth-tabs .seg-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+            proAuthMode = b.getAttribute("data-pamode");
+            document.querySelectorAll("#pro-auth-tabs .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+            document.getElementById("pro-auth-name-field")?.classList.toggle("hidden", proAuthMode !== "register");
+            const sub = document.getElementById("pro-auth-submit");
+            if (sub) sub.textContent = proAuthMode === "register" ? "Create Private Account" : "Sign In";
+        });
+    });
+
+    document.getElementById("pro-auth-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const email = document.getElementById("pro-auth-email-in").value.trim();
+        const password = document.getElementById("pro-auth-pass-in").value;
+        const display_name = document.getElementById("pro-auth-name-in").value.trim();
+        try {
+            if (proAuthMode === "register") {
+                await registerUser({ email, password, display_name });
+                showToast("Private account created! Portfolios & watchlist isolated.", "success");
+            } else {
+                await loginUser({ email, password });
+                showToast("Signed in to your private workspace.", "success");
+            }
+            proAuthModal?.classList.add("hidden");
+            state.activePortfolioId = null;
+            await syncProAuthUi();
+            await refreshProPulseTape();
+            if (state.activeTab === "portfolio") await runPortfolioView();
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
+    document.getElementById("pro-auth-logout-btn")?.addEventListener("click", async () => {
+        await logoutUser();
+        proAuthModal?.classList.add("hidden");
+        state.activePortfolioId = null;
+        showToast("Signed out — switched to default workspace.", "info");
+        await syncProAuthUi();
+        await refreshProPulseTape();
+        if (state.activeTab === "portfolio") await runPortfolioView();
+    });
+
+    const proBrokerModal = document.getElementById("pro-broker-modal");
+    document.getElementById("pv-import-broker-btn")?.addEventListener("click", () => proBrokerModal?.classList.remove("hidden"));
+    document.getElementById("close-pro-broker")?.addEventListener("click", () => proBrokerModal?.classList.add("hidden"));
+    document.getElementById("cancel-pro-broker")?.addEventListener("click", () => proBrokerModal?.classList.add("hidden"));
+    document.getElementById("confirm-pro-broker")?.addEventListener("click", async () => {
+        const txt = document.getElementById("pro-broker-csv")?.value.trim();
+        if (!txt) return;
+        try {
+            const res = await importPortfolioCsv({
+                ...getModelParams(),
+                portfolio_id: state.activePortfolioId,
+                csv_text: txt,
+                target_engine: state.pvTargetEngine,
+            });
+            proBrokerModal?.classList.add("hidden");
+            document.getElementById("pro-broker-csv").value = "";
+            state.lastPortfolioView = res;
+            renderFullPortfolioView(
+                res,
+                { equityView: state.pvEquityView, allocView: state.pvAllocView },
+                getPortfolioViewCallbacks()
+            );
+            showToast(`Imported ${res.imported_count} positions (${res.imported_symbols.join(", ")}).`, "success");
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
+    syncProAuthUi();
+    refreshProPulseTape();
 
     document.querySelectorAll("#regime-mode-group .seg-btn").forEach((btn) => {
         btn.addEventListener("click", () => selectRegimeMode(btn.getAttribute("data-mode")));

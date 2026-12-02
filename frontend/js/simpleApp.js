@@ -1,0 +1,691 @@
+/**
+ * simpleApp.js
+ * ------------
+ * Phase 12 (v8.5) Dedicated Guided Investor Surface (/simple):
+ * - Live Market Pulse Watchlist Tape
+ * - Market Weather Pulse + 52W Range + Live Yahoo Finance News
+ * - Portfolio Health Score (0-100) + Crash Test Cards + Brokerage CSV Importer
+ * - Markov-Regime DCA Wealth Goal Simulator
+ * - Persistent Account Auth (isolated user workspaces)
+ */
+
+import {
+    addWatchlistSymbol,
+    executePortfolioRebalance,
+    fetchAuthMe,
+    fetchLiveTicker,
+    fetchPortfolioCrashTest,
+    fetchPortfolioDcaPlan,
+    fetchPortfolioOverview,
+    fetchSimplePulse,
+    fetchWatchlist,
+    fmtCurrency,
+    fmtNum,
+    fmtPct,
+    hexToRgba,
+    importPortfolioCsv,
+    loginUser,
+    logoutUser,
+    registerUser,
+    removeWatchlistSymbol,
+    searchTickers,
+    showToast,
+} from "./api.js";
+
+const sState = {
+    dataset: "sp500",
+    era: "3y",
+    activeTab: "pulse",
+    user: null,
+    pulse: null,
+    portfolio: null,
+    crash: null,
+    dca: null,
+    watchlist: [],
+    authMode: "login",
+};
+
+const sCharts = {};
+const MONO_FONT = '"JetBrains Mono", ui-monospace, Consolas, monospace';
+
+function themeColors() {
+    const isLight = document.body.classList.contains("theme-light");
+    return {
+        tick: isLight ? "#475569" : "#8b9bb0",
+        grid: isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(180, 198, 224, 0.08)",
+        tipBg: isLight ? "rgba(255, 255, 255, 0.97)" : "rgba(8, 10, 14, 0.96)",
+        tipTitle: isLight ? "#0f172a" : "#f4f6f9",
+        tipBody: isLight ? "#334155" : "#c7d1de",
+        bull: isLight ? "#059669" : "#2dd4a0",
+        bear: isLight ? "#dc2626" : "#f43f5e",
+        sky: isLight ? "#0284c7" : "#38bdf8",
+    };
+}
+
+function resetChart(key, canvasId, cfg) {
+    if (sCharts[key]) sCharts[key].destroy();
+    const cv = document.getElementById(canvasId);
+    if (!cv) return;
+    sCharts[key] = new Chart(cv.getContext("2d"), cfg);
+}
+
+function buildSparklineSvg(points = [], color = "#2dd4a0") {
+    if (!points || points.length < 2) return "";
+    const min = Math.min(...points);
+    const max = Math.max(...points);
+    const span = Math.max(max - min, 1e-6);
+    const w = 88;
+    const h = 24;
+    const coords = points
+        .map((v, i) => `${((i / (points.length - 1)) * w).toFixed(1)},${(h - 2 - ((v - min) / span) * (h - 4)).toFixed(1)}`)
+        .join(" ");
+    return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="spark-svg"><polyline fill="none" stroke="${color}" stroke-width="1.6" points="${coords}" /></svg>`;
+}
+
+function eraStartDate(era, maxDate) {
+    if (era === "all" || !maxDate) return "";
+    const d = new Date(`${maxDate}T00:00:00`);
+    const yrs = era === "1y" ? 1 : era === "3y" ? 3 : 5;
+    d.setFullYear(d.getFullYear() - yrs);
+    return d.toISOString().slice(0, 10);
+}
+
+function renderPulseTape(items = []) {
+    const el = document.getElementById("simple-pulse-tape");
+    if (!el) return;
+    if (!items.length) {
+        el.innerHTML = `<span class="mono muted-sm">Watchlist empty</span>`;
+        return;
+    }
+    el.innerHTML = items
+        .map((it) => {
+            const cls = (it.day_change_pct ?? 0) >= 0 ? "pos" : "neg";
+            const px = it.price > 0 ? fmtNum(it.price, 2) : "--";
+            return `<button type="button" class="tape-pill" data-tape-sym="${it.symbol}" data-tape-ds="${it.dataset_id || ""}">
+                <span class="mono tape-sym">${it.symbol}</span>
+                <span class="mono tape-px">${px}</span>
+                <span class="mono ${cls}">${fmtPct(it.day_change_pct, 2, true)}</span>
+            </button>`;
+        })
+        .join("");
+
+    el.querySelectorAll(".tape-pill").forEach((btn) => {
+        btn.addEventListener("click", () => selectOrFetchSymbol(btn.getAttribute("data-tape-sym"), btn.getAttribute("data-tape-ds")));
+    });
+}
+
+function renderWatchlistGrid(items = []) {
+    const grid = document.getElementById("simple-watchlist-grid");
+    if (!grid) return;
+    if (!items.length) {
+        grid.innerHTML = `<div class="muted-sm">No pinned symbols yet. Add one above!</div>`;
+        return;
+    }
+    grid.innerHTML = items
+        .map((it) => {
+            const cls = (it.day_change_pct ?? 0) >= 0 ? "pos" : "neg";
+            const stroke = (it.day_change_pct ?? 0) >= 0 ? "#2dd4a0" : "#f43f5e";
+            return `<article class="wl-card">
+                <div class="wl-card-top">
+                    <button type="button" class="wl-open-btn" data-wl-sym="${it.symbol}" data-wl-ds="${it.dataset_id || ""}">
+                        <span class="mono wl-sym">${it.symbol}</span>
+                        <span class="wl-lbl">${it.label}</span>
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-xs" data-wl-del="${it.symbol}" title="Remove from watchlist">&times;</button>
+                </div>
+                <div class="wl-card-mid">
+                    <div>
+                        <div class="mono wl-px">${it.price > 0 ? fmtNum(it.price, 2) : "--"}</div>
+                        <div class="mono ${cls}" style="font-size:11.5px">${fmtPct(it.day_change_pct, 2, true)}</div>
+                    </div>
+                    ${buildSparklineSvg(it.sparkline, stroke)}
+                </div>
+                <div class="wl-card-bot">
+                    <span class="badge mono" style="border-color:${it.risk_color};color:${it.risk_color}">${it.risk_tier} Risk</span>
+                    <span class="mono muted-sm" style="font-size:10.5px">Vol ${fmtPct(it.vol_20d, 1)}</span>
+                </div>
+            </article>`;
+        })
+        .join("");
+
+    grid.querySelectorAll("[data-wl-sym]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            switchSimpleTab("pulse");
+            selectOrFetchSymbol(btn.getAttribute("data-wl-sym"), btn.getAttribute("data-wl-ds"));
+        });
+    });
+    grid.querySelectorAll("[data-wl-del]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+            try {
+                const res = await removeWatchlistSymbol(btn.getAttribute("data-wl-del"));
+                sState.watchlist = res.watchlist || [];
+                renderPulseTape(sState.watchlist);
+                renderWatchlistGrid(sState.watchlist);
+            } catch (err) {
+                showToast(err.message, "error");
+            }
+        });
+    });
+}
+
+function renderPulse(data) {
+    sState.pulse = data;
+    const t = themeColors();
+    const w = data.weather || {};
+    const ctx = data.context || {};
+    const meta = data.metadata || {};
+
+    document.getElementById("w-asset-name").textContent = data.dataset?.name || sState.dataset.toUpperCase();
+    const titleEl = document.getElementById("w-title");
+    titleEl.textContent = w.weather || "Market Pulse";
+    titleEl.style.color = w.color || "var(--text-primary)";
+    document.getElementById("w-headline").textContent = w.headline || "";
+    document.getElementById("w-guidance").textContent = w.guidance || "";
+
+    document.getElementById("w-price").textContent = fmtNum(meta.latest_close, 2);
+    const deltaEl = document.getElementById("w-day-delta");
+    deltaEl.textContent = `${fmtPct(meta.latest_return, 2, true)} (${meta.latest_date || ""})`;
+    deltaEl.className = `mini-sub mono ${(meta.latest_return ?? 0) >= 0 ? "pos" : "neg"}`;
+
+    const riskEl = document.getElementById("w-risk-tier");
+    riskEl.textContent = ctx.risk_tier || "Moderate";
+    riskEl.style.color = ctx.risk_color || t.sky;
+    document.getElementById("w-risk-sub").textContent = ctx.risk_summary || "";
+
+    const posProb = w.positive_prob ?? (data.outlook_10d?.[0]?.prob ?? null);
+    document.getElementById("w-outlook-pct").textContent = posProb !== null ? fmtPct(posProb, 0) : "--";
+    document.getElementById("w-outlook-note").textContent = w.outlook_note || "";
+
+    // 52W Range Bar
+    document.getElementById("w-52w-low").textContent = `52W Low ${fmtNum(ctx.low_52w, 2)}`;
+    document.getElementById("w-52w-high").textContent = `52W High ${fmtNum(ctx.high_52w, 2)}`;
+    const dot = document.getElementById("w-52w-dot");
+    if (dot) dot.style.left = `${Math.round((ctx.range_52w_pos ?? 0.5) * 100)}%`;
+
+    // Guidance & News
+    document.getElementById("w-guidance-list").innerHTML = (data.recommendations || [])
+        .map((r) => `<li>${r}</li>`)
+        .join("");
+
+    const newsBox = document.getElementById("w-news-list");
+    const news = ctx.news || [];
+    newsBox.innerHTML = news.length
+        ? news
+              .map(
+                  (n) => `<a class="news-item" href="${n.link || "#"}" target="_blank" rel="noopener noreferrer">
+                      <div class="news-title">${n.title}</div>
+                      <div class="mono muted-sm" style="font-size:10px">${n.publisher}${n.published_at ? ` · ${n.published_at}` : ""}</div>
+                  </a>`
+              )
+              .join("")
+        : `<div class="muted-sm">No recent headlines returned for this symbol.</div>`;
+
+    // Price Chart
+    const hist = data.history || {};
+    resetChart("price", "simple-price-chart", {
+        type: "line",
+        data: {
+            labels: hist.dates || [],
+            datasets: [
+                {
+                    label: data.dataset?.name || "Price",
+                    data: hist.prices || [],
+                    borderColor: w.color || t.bull,
+                    backgroundColor: hexToRgba(w.color || t.bull, 0.12),
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    fill: true,
+                    tension: 0.1,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: t.tipBg,
+                    titleColor: t.tipTitle,
+                    bodyColor: t.tipBody,
+                    callbacks: { label: (c) => `Price: ${fmtNum(c.parsed.y, 2)}` },
+                },
+            },
+            scales: {
+                x: { grid: { color: t.grid }, ticks: { color: t.tick, maxTicksLimit: 8, font: { family: MONO_FONT, size: 10.5 } } },
+                y: { grid: { color: t.grid }, ticks: { color: t.tick, callback: (v) => fmtNum(v, 0), font: { family: MONO_FONT, size: 10.5 } } },
+            },
+        },
+    });
+}
+
+function renderSimplePortfolio(pfData, crashData) {
+    sState.portfolio = pfData;
+    sState.crash = crashData;
+    const s = pfData.summary || {};
+    const h = pfData.health || {};
+    const holdings = pfData.holdings || [];
+
+    document.getElementById("sp-health-score").textContent = fmtNum(h.score, 0);
+    document.getElementById("sp-health-grade").textContent = h.grade || "--";
+    document.getElementById("sp-health-summary").textContent = h.summary || "";
+    document.getElementById("sp-health-checks").innerHTML = (h.checks || [])
+        .map((ck) => {
+            const cls = ck.status === "good" ? "pos" : ck.status === "warn" ? "neu" : "neg";
+            const sym = ck.status === "good" ? "✓" : ck.status === "warn" ? "▲" : "!";
+            return `<div class="health-check-row">
+                <span class="mono ${cls}" style="font-weight:700">${sym}</span>
+                <div>
+                    <div style="font-weight:600;font-size:12px">${ck.title}</div>
+                    <div class="muted-sm" style="font-size:11px">${ck.detail}</div>
+                </div>
+            </div>`;
+        })
+        .join("");
+
+    document.getElementById("sp-nav").textContent = fmtCurrency(s.total_nav);
+    document.getElementById("sp-cash").textContent = `Cash ${fmtCurrency(s.cash)} (${fmtPct(s.cash_weight, 1)})`;
+    const dayEl = document.getElementById("sp-day");
+    dayEl.textContent = `${(s.day_pnl ?? 0) >= 0 ? "+" : "-"}${fmtCurrency(Math.abs(s.day_pnl || 0))}`;
+    dayEl.className = `mini-val mono ${(s.day_pnl ?? 0) >= 0 ? "pos" : "neg"}`;
+    document.getElementById("sp-day-pct").textContent = fmtPct(s.day_pnl_pct, 2, true);
+
+    const unrlEl = document.getElementById("sp-unrl");
+    unrlEl.textContent = `${(s.unrealized_pnl ?? 0) >= 0 ? "+" : "-"}${fmtCurrency(Math.abs(s.unrealized_pnl || 0))}`;
+    unrlEl.className = `mini-val mono ${(s.unrealized_pnl ?? 0) >= 0 ? "pos" : "neg"}`;
+    document.getElementById("sp-unrl-pct").textContent = fmtPct(s.unrealized_pnl_pct, 2, true);
+    document.getElementById("sp-var").textContent = fmtCurrency(s.var_21d_95_dollars);
+
+    // Sync DCA initial capital once
+    const dcaInit = document.getElementById("dca-initial");
+    if (dcaInit && !sState.dca) dcaInit.value = Math.round(s.total_nav || 100000);
+
+    const tbody = document.querySelector("#sp-holdings-table tbody");
+    tbody.innerHTML = holdings
+        .map((row) => {
+            const cls = (row.unrealized_pnl ?? 0) >= 0 ? "pos" : "neg";
+            return `<tr>
+                <td><span class="regime-chip"><span class="regime-dot" style="background:${row.color}"></span><strong>${row.name}</strong></span></td>
+                <td class="num">${fmtCurrency(row.market_value)}</td>
+                <td class="num">${fmtPct(row.weight, 1)}</td>
+                <td class="num"><span class="pv-risk-pill">${fmtPct(row.risk_contribution, 1)}</span></td>
+                <td class="num ${cls}">${fmtPct(row.unrealized_pct, 1, true)}</td>
+            </tr>`;
+        })
+        .join("");
+
+    // Crash Test Cards
+    const crashBox = document.getElementById("sp-crash-grid");
+    crashBox.innerHTML = (crashData?.scenarios || [])
+        .map((sc) => {
+            const cushionGood = (sc.cushion_vs_sp500 ?? 0) >= 0;
+            return `<article class="crash-card">
+                <div class="crash-head">
+                    <strong>${sc.name}</strong>
+                    <span class="mono muted-sm" style="font-size:10px">${sc.window}</span>
+                </div>
+                <div class="crash-val mono neg">${fmtPct(sc.portfolio_pct, 1, true)} <span style="font-size:12px">(${sc.portfolio_dollars >= 0 ? "+" : "-"}${fmtCurrency(Math.abs(sc.portfolio_dollars))})</span></div>
+                <div class="mono ${cushionGood ? "pos" : "neg"}" style="font-size:11px;margin:4px 0">
+                    ${cushionGood ? "Better" : "Worse"} than S&amp;P 500 by ${fmtPct(Math.abs(sc.cushion_vs_sp500), 1)}
+                </div>
+                <p class="muted-sm" style="font-size:11px;margin:4px 0 0">${sc.description}</p>
+            </article>`;
+        })
+        .join("");
+}
+
+function renderDca(res) {
+    sState.dca = res;
+    const t = themeColors();
+    const s = res.summary || {};
+    const ser = res.series || {};
+
+    document.getElementById("dca-contributed").textContent = fmtCurrency(s.total_contributed);
+    document.getElementById("dca-median").textContent = fmtCurrency(s.median_terminal);
+    document.getElementById("dca-p10").textContent = fmtCurrency(s.p10_terminal);
+    document.getElementById("dca-p90").textContent = fmtCurrency(s.p90_terminal);
+    document.getElementById("dca-goal-badge").textContent = `Goal Odds ${fmtPct(s.prob_hit_goal, 0)}`;
+
+    resetChart("dca", "dca-fan-chart", {
+        type: "line",
+        data: {
+            labels: (ser.years || []).map((y) => `Yr ${y}`),
+            datasets: [
+                { label: "Strong Market (P90)", data: ser.p90, borderColor: t.bull, borderWidth: 1.4, borderDash: [3, 3], pointRadius: 0, fill: false, tension: 0.2 },
+                { label: "Typical Outcome (Median)", data: ser.p50, borderColor: t.sky, backgroundColor: hexToRgba(t.sky, 0.14), borderWidth: 2.3, pointRadius: 0, fill: true, tension: 0.2 },
+                { label: "Cautious Market (P10)", data: ser.p10, borderColor: "#e8a849", borderWidth: 1.5, borderDash: [3, 3], pointRadius: 0, fill: false, tension: 0.2 },
+                { label: "Total Contributed", data: ser.contributed, borderColor: "#94a3b8", borderWidth: 1.4, pointRadius: 0, fill: false, tension: 0 },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+                legend: { labels: { color: t.tick, font: { family: MONO_FONT, size: 10.5 } } },
+                tooltip: {
+                    backgroundColor: t.tipBg,
+                    titleColor: t.tipTitle,
+                    bodyColor: t.tipBody,
+                    callbacks: { label: (c) => `${c.dataset.label}: ${fmtCurrency(c.parsed.y)}` },
+                },
+            },
+            scales: {
+                x: { grid: { color: t.grid }, ticks: { color: t.tick, font: { family: MONO_FONT, size: 10.5 } } },
+                y: { grid: { color: t.grid }, ticks: { color: t.tick, callback: (v) => fmtCurrency(v), font: { family: MONO_FONT, size: 10.5 } } },
+            },
+        },
+    });
+}
+
+async function selectOrFetchSymbol(symbol, knownDatasetId = "") {
+    if (knownDatasetId) {
+        sState.dataset = knownDatasetId;
+        await refreshPulse();
+        return;
+    }
+    try {
+        showToast(`Fetching live data for ${symbol}...`, "info", 2000);
+        const res = await fetchLiveTicker(symbol, "auto", false);
+        sState.dataset = res.dataset.id;
+        showToast(`Loaded ${res.dataset.name} (${res.dataset.rows.toLocaleString()}d).`, "success");
+        await refreshPulse();
+    } catch (err) {
+        showToast(err.message, "error");
+    }
+}
+
+async function refreshPulse() {
+    try {
+        const start = eraStartDate(sState.era, sState.pulse?.metadata?.dataset_max_date);
+        const data = await fetchSimplePulse({ dataset: sState.dataset, regime_mode: "returns_3", start_date: start });
+        renderPulse(data);
+    } catch (err) {
+        showToast(`Market Weather error: ${err.message}`, "error");
+    }
+}
+
+async function refreshPortfolioAndCrash() {
+    try {
+        const [pf, cr] = await Promise.all([
+            fetchPortfolioOverview({ dataset: sState.dataset, regime_mode: "returns_3" }),
+            fetchPortfolioCrashTest({ dataset: sState.dataset, regime_mode: "returns_3" }),
+        ]);
+        renderSimplePortfolio(pf, cr);
+    } catch (err) {
+        showToast(`Portfolio error: ${err.message}`, "error");
+    }
+}
+
+async function runDca() {
+    try {
+        const res = await fetchPortfolioDcaPlan({
+            dataset: sState.dataset,
+            initial_capital: parseFloat(document.getElementById("dca-initial").value) || 100000,
+            monthly_contribution: parseFloat(document.getElementById("dca-monthly").value) || 0,
+            years: parseInt(document.getElementById("dca-years").value, 10) || 10,
+            target_goal: parseFloat(document.getElementById("dca-goal").value) || 300000,
+        });
+        renderDca(res);
+    } catch (err) {
+        showToast(`Goal planner error: ${err.message}`, "error");
+    }
+}
+
+async function refreshWatchlist() {
+    try {
+        const res = await fetchWatchlist();
+        sState.watchlist = res.watchlist || [];
+        renderPulseTape(sState.watchlist);
+        renderWatchlistGrid(sState.watchlist);
+    } catch (err) {
+        showToast(`Watchlist error: ${err.message}`, "error");
+    }
+}
+
+async function refreshAuthUi() {
+    try {
+        const me = await fetchAuthMe();
+        sState.user = me.user || null;
+        const btn = document.getElementById("simple-account-btn");
+        const signedBox = document.getElementById("auth-signed-in-box");
+        const form = document.getElementById("auth-form");
+        if (sState.user) {
+            btn.textContent = sState.user.display_name;
+            signedBox.classList.remove("hidden");
+            form.classList.add("hidden");
+            document.getElementById("auth-user-name").textContent = sState.user.display_name;
+            document.getElementById("auth-user-email").textContent = sState.user.email;
+            document.getElementById("auth-user-ws").textContent = sState.user.workspace_id;
+        } else {
+            btn.textContent = "Sign In";
+            signedBox.classList.add("hidden");
+            form.classList.remove("hidden");
+        }
+    } catch {
+        // ignore
+    }
+}
+
+function switchSimpleTab(name) {
+    sState.activeTab = name;
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+        const act = b.getAttribute("data-stab") === name;
+        b.classList.toggle("active", act);
+        b.setAttribute("aria-selected", act ? "true" : "false");
+    });
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `spanel-${name}`));
+    if (name === "portfolio" && !sState.portfolio) refreshPortfolioAndCrash();
+    if (name === "planner" && !sState.dca) runDca();
+}
+
+function wireSimpleEvents() {
+    document.querySelectorAll(".tab-btn").forEach((b) =>
+        b.addEventListener("click", () => switchSimpleTab(b.getAttribute("data-stab")))
+    );
+
+    document.querySelectorAll("#simple-era-pills .era-pill").forEach((pill) => {
+        pill.addEventListener("click", () => {
+            sState.era = pill.getAttribute("data-sera");
+            document.querySelectorAll("#simple-era-pills .era-pill").forEach((p) => p.classList.toggle("active", p === pill));
+            refreshPulse();
+        });
+    });
+
+    // Theme toggle
+    const applyTheme = (name) => {
+        const isLight = name === "light";
+        document.body.classList.toggle("theme-light", isLight);
+        localStorage.setItem("regime_theme", isLight ? "light" : "dark");
+        document.getElementById("simple-theme-btn").textContent = isLight ? "Dark" : "Light";
+        if (sState.pulse) renderPulse(sState.pulse);
+        if (sState.dca) renderDca(sState.dca);
+    };
+    applyTheme(localStorage.getItem("regime_theme") || "dark");
+    document.getElementById("simple-theme-btn").addEventListener("click", () =>
+        applyTheme(document.body.classList.contains("theme-light") ? "dark" : "light")
+    );
+
+    // Search autocomplete
+    const sWrap = document.getElementById("simple-search-wrap");
+    const sIn = document.getElementById("simple-search-input");
+    const sDrop = document.getElementById("simple-search-dropdown");
+    const sRes = document.getElementById("simple-search-results");
+    let timer = null;
+    let items = [];
+
+    const doSearch = async (q = "") => {
+        try {
+            const res = await searchTickers(q, 8);
+            items = res.results || [];
+            sRes.innerHTML = items
+                .map(
+                    (it) => `<button type="button" class="ticker-result-item" data-sres="${it.symbol}">
+                        <div class="ticker-res-left">
+                            <div class="ticker-res-top"><span class="ticker-res-sym">${it.symbol}</span><span class="ticker-res-type">${it.type}</span></div>
+                            <div class="ticker-res-name">${it.name}</div>
+                        </div>
+                        <span class="ticker-res-action">View ↵</span>
+                    </button>`
+                )
+                .join("");
+            sRes.querySelectorAll("[data-sres]").forEach((el) =>
+                el.addEventListener("mousedown", (e) => {
+                    e.preventDefault();
+                    sDrop.classList.add("hidden");
+                    sIn.value = "";
+                    switchSimpleTab("pulse");
+                    selectOrFetchSymbol(el.getAttribute("data-sres"));
+                })
+            );
+            sDrop.classList.remove("hidden");
+        } catch {
+            // ignore
+        }
+    };
+
+    sIn.addEventListener("focus", () => doSearch(sIn.value.trim()));
+    sIn.addEventListener("input", () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => doSearch(sIn.value.trim()), 150);
+    });
+    document.getElementById("simple-search-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const raw = sIn.value.trim();
+        if (!raw) return doSearch("");
+        sDrop.classList.add("hidden");
+        sIn.value = "";
+        switchSimpleTab("pulse");
+        selectOrFetchSymbol(items[0]?.symbol && raw.includes(" ") ? items[0].symbol : raw);
+    });
+    document.querySelectorAll("[data-sq]").forEach((c) =>
+        c.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            sDrop.classList.add("hidden");
+            switchSimpleTab("pulse");
+            selectOrFetchSymbol(c.getAttribute("data-sq"));
+        })
+    );
+    document.addEventListener("click", (e) => {
+        if (!sWrap.contains(e.target)) sDrop.classList.add("hidden");
+    });
+
+    // Portfolio Rebalance & CSV Import
+    document.getElementById("sp-rebalance-btn").addEventListener("click", async () => {
+        try {
+            const res = await executePortfolioRebalance({ dataset: sState.dataset, regime_mode: "returns_3" });
+            showToast(res.executed ? `Rebalanced ${res.orders_filled} holdings cleanly!` : res.reason, "success");
+            await refreshPortfolioAndCrash();
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
+    const csvModal = document.getElementById("broker-csv-modal");
+    document.getElementById("sp-import-csv-btn").addEventListener("click", () => csvModal.classList.remove("hidden"));
+    document.getElementById("close-broker-csv").addEventListener("click", () => csvModal.classList.add("hidden"));
+    document.getElementById("cancel-broker-csv").addEventListener("click", () => csvModal.classList.add("hidden"));
+    document.getElementById("confirm-broker-csv").addEventListener("click", async () => {
+        const txt = document.getElementById("broker-csv-textarea").value.trim();
+        if (!txt) return;
+        try {
+            const res = await importPortfolioCsv({ csv_text: txt, dataset: sState.dataset });
+            csvModal.classList.add("hidden");
+            document.getElementById("broker-csv-textarea").value = "";
+            showToast(`Imported ${res.imported_count} holdings (${res.imported_symbols.join(", ")}).`, "success");
+            await refreshPortfolioAndCrash();
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
+    // DCA sliders & submit
+    const dcaM = document.getElementById("dca-monthly");
+    const dcaY = document.getElementById("dca-years");
+    dcaM.addEventListener("input", () => (document.getElementById("dca-monthly-readout").textContent = `${fmtCurrency(dcaM.value)} / mo`));
+    dcaY.addEventListener("input", () => (document.getElementById("dca-years-readout").textContent = `${dcaY.value} years`));
+    document.getElementById("dca-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        runDca();
+    });
+
+    // Watchlist pin
+    document.getElementById("wl-add-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const inp = document.getElementById("wl-add-input");
+        const sym = inp.value.trim();
+        if (!sym) return;
+        try {
+            const res = await addWatchlistSymbol({ symbol: sym });
+            inp.value = "";
+            sState.watchlist = res.watchlist || [];
+            renderPulseTape(sState.watchlist);
+            renderWatchlistGrid(sState.watchlist);
+            showToast(`Pinned ${sym.toUpperCase()} to watchlist.`, "success");
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
+    // Account modal
+    const authModal = document.getElementById("auth-modal");
+    document.getElementById("simple-account-btn").addEventListener("click", () => authModal.classList.remove("hidden"));
+    document.getElementById("close-auth-modal").addEventListener("click", () => authModal.classList.add("hidden"));
+    authModal.addEventListener("click", (e) => { if (e.target === authModal) authModal.classList.add("hidden"); });
+
+    document.querySelectorAll("#auth-mode-tabs .seg-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+            sState.authMode = b.getAttribute("data-amode");
+            document.querySelectorAll("#auth-mode-tabs .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+            document.getElementById("auth-name-field").classList.toggle("hidden", sState.authMode !== "register");
+            document.getElementById("auth-submit-btn").textContent = sState.authMode === "register" ? "Create Private Account" : "Sign In";
+        });
+    });
+
+    document.getElementById("auth-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const email = document.getElementById("auth-email-input").value.trim();
+        const password = document.getElementById("auth-pass-input").value;
+        const display_name = document.getElementById("auth-name-input").value.trim();
+        try {
+            if (sState.authMode === "register") {
+                await registerUser({ email, password, display_name });
+                showToast("Account created! Switched to your private workspace.", "success");
+            } else {
+                await loginUser({ email, password });
+                showToast("Signed in to your private workspace.", "success");
+            }
+            authModal.classList.add("hidden");
+            await refreshAuthUi();
+            await Promise.all([refreshWatchlist(), refreshPortfolioAndCrash()]);
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
+    document.getElementById("auth-logout-btn").addEventListener("click", async () => {
+        await logoutUser();
+        authModal.classList.add("hidden");
+        showToast("Signed out — returned to public guest workspace.", "info");
+        await refreshAuthUi();
+        await Promise.all([refreshWatchlist(), refreshPortfolioAndCrash()]);
+    });
+
+    // Keyboard shortcuts
+    window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") sDrop.classList.add("hidden");
+        if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+        if (e.key === "/") { e.preventDefault(); sIn.focus(); }
+        else if (e.key === "1") switchSimpleTab("pulse");
+        else if (e.key === "2") switchSimpleTab("portfolio");
+        else if (e.key === "3") switchSimpleTab("planner");
+        else if (e.key === "4") switchSimpleTab("watchlist");
+    });
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+    wireSimpleEvents();
+    await refreshAuthUi();
+    await Promise.all([refreshPulse(), refreshWatchlist(), refreshPortfolioAndCrash()]);
+});
