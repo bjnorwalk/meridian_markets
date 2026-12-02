@@ -154,11 +154,38 @@ def resolve_yahoo_symbol(symbol: str) -> str:
 
 def _alpaca_credentials() -> Optional[Tuple[str, str]]:
     """Return (api_key, secret_key) if Alpaca credentials are configured in env."""
-    key = (os.environ.get("ALPACA_API_KEY") or os.environ.get("APCA_API_KEY_ID") or "").strip()
-    secret = (os.environ.get("ALPACA_SECRET_KEY") or os.environ.get("APCA_API_SECRET_KEY") or "").strip()
+    key = (
+        os.environ.get("ALPACA_API_KEY")
+        or os.environ.get("ALPACA_API_KEY_ID")
+        or os.environ.get("APCA_API_KEY_ID")
+        or os.environ.get("ALPACA_KEY")
+        or ""
+    ).strip()
+    secret = (
+        os.environ.get("ALPACA_SECRET_KEY")
+        or os.environ.get("ALPACA_API_SECRET_KEY")
+        or os.environ.get("APCA_API_SECRET_KEY")
+        or os.environ.get("ALPACA_SECRET")
+        or ""
+    ).strip()
     if key and secret:
         return key, secret
     return None
+
+
+def _alpaca_data_feed() -> str:
+    feed = (os.environ.get("ALPACA_DATA_FEED") or "iex").strip().lower()
+    return feed if feed in ("iex", "sip", "otc") else "iex"
+
+
+def _alpaca_end_delay_minutes() -> int:
+    raw = (os.environ.get("ALPACA_END_DELAY_MINUTES") or "").strip()
+    if not raw:
+        return 0
+    try:
+        return max(0, min(int(float(raw)), 1440))
+    except ValueError:
+        return 0
 
 
 def _is_us_equity_symbol(sym: str) -> bool:
@@ -228,13 +255,23 @@ def get_provider_status() -> Dict[str, Any]:
     alpaca_live_paper = str(os.environ.get("ALPACA_PAPER_LIVE", "")).lower() in ("1", "true", "yes")
     fred_key = bool((os.environ.get("FRED_API_KEY") or "").strip())
     finnhub_key = bool((os.environ.get("FINNHUB_API_KEY") or "").strip())
+    groq_key = bool((os.environ.get("GROQ_API_KEY") or "").strip())
     return {
         "alpaca_data": "connected" if alpaca_creds else "standby_add_keys",
+        "alpaca_feed": _alpaca_data_feed(),
         "alpaca_paper_broker": "live_paper" if (alpaca_creds and alpaca_live_paper) else "simulated_local",
         "yahoo_finance": "active_primary",
         "fred_api": "connected" if fred_key else "fallback_csv",
         "finnhub_api": "connected" if finnhub_key else "standby_optional",
-        "recommended_env_vars": ["ALPACA_API_KEY", "ALPACA_SECRET_KEY", "ALPACA_PAPER_LIVE", "FRED_API_KEY", "FINNHUB_API_KEY"],
+        "coinbase_crypto": "active_free",
+        "groq_ai": "connected" if groq_key else "standby_optional",
+        "recommended_env_vars": [
+            "ALPACA_API_KEY_ID",
+            "ALPACA_API_SECRET_KEY",
+            "ALPACA_PAPER_LIVE",
+            "FRED_API_KEY",
+            "FINNHUB_API_KEY",
+        ],
     }
 
 
@@ -248,11 +285,16 @@ def resolve_feed_url(symbol: str, source: str = "auto") -> Tuple[str, str]:
 
     if src == "alpaca":
         start_dt = datetime.fromtimestamp(time.time() - 10 * 365.25 * 86400, tz=timezone.utc).strftime("%Y-%m-%d")
-        feed = os.environ.get("ALPACA_DATA_FEED", "iex").strip().lower() or "iex"
+        feed = _alpaca_data_feed()
+        delay_min = _alpaca_end_delay_minutes()
+        end_param = ""
+        if delay_min > 0 and feed == "sip":
+            end_iso = datetime.fromtimestamp(time.time() - delay_min * 60, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            end_param = f"&end={end_iso}"
         q_sym = urllib.parse.quote(sym, safe="")
         return (
             "alpaca",
-            f"https://data.alpaca.markets/v2/stocks/{q_sym}/bars?timeframe=1Day&start={start_dt}&limit=5000&adjustment=all&feed={feed}",
+            f"https://data.alpaca.markets/v2/stocks/{q_sym}/bars?timeframe=1Day&start={start_dt}{end_param}&limit=5000&adjustment=all&feed={feed}",
         )
     if src == "yahoo":
         y_sym = resolve_yahoo_symbol(sym)
@@ -463,11 +505,24 @@ class MarketDataFeedManager:
             creds = _alpaca_credentials()
             if not creds:
                 raise DataFeedError("Alpaca API credentials are not configured.", status_code=503)
-            raw = (
-                self.http_getter(url, 10.0)
-                if self.http_getter is not _default_http_get
-                else _alpaca_http_get(url, creds[0], creds[1], timeout=10.0)
-            )
+            try:
+                raw = (
+                    self.http_getter(url, 10.0)
+                    if self.http_getter is not _default_http_get
+                    else _alpaca_http_get(url, creds[0], creds[1], timeout=10.0)
+                )
+            except DataFeedError:
+                # If SIP entitlement returns 403/422, transparently fall back to free real-time IEX feed
+                if "feed=sip" in url:
+                    iex_url = re.sub(r"&end=[^&]+", "", url).replace("feed=sip", "feed=iex")
+                    raw = (
+                        self.http_getter(iex_url, 10.0)
+                        if self.http_getter is not _default_http_get
+                        else _alpaca_http_get(iex_url, creds[0], creds[1], timeout=10.0)
+                    )
+                    url = iex_url
+                else:
+                    raise
             df = _parse_alpaca_bars_json(raw, sym)
             known = next((c["name"] for c in CURATED_TICKERS if c["symbol"] == sym), "")
             display_name = f"{known} ({sym})" if known and sym not in known.upper() else (known or f"{sym} (Alpaca)")
@@ -700,3 +755,149 @@ def build_offline_companion_datasets(sp500_df: pd.DataFrame) -> Dict[str, Tuple[
             "Implied Vol Index (VIX)",
         ),
     }
+
+
+def fetch_alpaca_snapshots(
+    symbols: List[str],
+    http_getter: Optional[Callable[[str, float], str]] = None,
+    timeout: float = 8.0,
+) -> Dict[str, Dict[str, Any]]:
+    """Fetch batch real-time stock/ETF snapshots via Alpaca v2 /stocks/snapshots (1 call for all US tickers)."""
+    creds = _alpaca_credentials()
+    if not creds:
+        return {}
+    clean_syms = sorted({sanitize_symbol(s) for s in symbols if _is_us_equity_symbol(s)})
+    if not clean_syms:
+        return {}
+
+    feed = _alpaca_data_feed()
+    joined = urllib.parse.quote(",".join(clean_syms), safe=",")
+    url = f"https://data.alpaca.markets/v2/stocks/snapshots?symbols={joined}&feed={feed}"
+
+    def _get(u: str) -> str:
+        if http_getter is not None:
+            return http_getter(u, timeout)
+        return _alpaca_http_get(u, creds[0], creds[1], timeout=timeout)
+
+    raw = ""
+    try:
+        raw = _get(url)
+    except Exception:
+        if feed == "sip":
+            iex_url = f"https://data.alpaca.markets/v2/stocks/snapshots?symbols={joined}&feed=iex"
+            try:
+                raw = _get(iex_url)
+                feed = "iex"
+            except Exception:
+                return {}
+        else:
+            return {}
+
+    try:
+        payload = json.loads(raw)
+    except Exception:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+
+    out: Dict[str, Dict[str, Any]] = {}
+    now_ts = time.time()
+    for sym, snap in payload.items():
+        if not isinstance(snap, dict):
+            continue
+        trade = snap.get("latestTrade") or {}
+        daily = snap.get("dailyBar") or {}
+        prev = snap.get("prevDailyBar") or {}
+        minute = snap.get("minuteBar") or {}
+        px = trade.get("p") or minute.get("c") or daily.get("c") or prev.get("c")
+        prev_c = prev.get("c") or daily.get("o") or px
+        try:
+            fpx = float(px)
+            fprev = float(prev_c) if prev_c is not None else fpx
+        except (TypeError, ValueError):
+            continue
+        if not np.isfinite(fpx) or fpx <= 0:
+            continue
+        if not np.isfinite(fprev) or fprev <= 0:
+            fprev = fpx
+        chg = fpx - fprev
+        chg_pct = (fpx / fprev - 1.0) if fprev > 1e-9 else 0.0
+        out[sym.upper()] = {
+            "symbol": sym.upper(),
+            "price": round(fpx, 4),
+            "prev_close": round(fprev, 4),
+            "change": round(chg, 4),
+            "day_change_pct": round(chg_pct, 6),
+            "high": round(float(daily.get("h") or fpx), 4),
+            "low": round(float(daily.get("l") or fpx), 4),
+            "volume": int(daily.get("v") or 0),
+            "source": f"alpaca:{feed}",
+            "is_live": True,
+            "as_of_ts": now_ts,
+        }
+    return out
+
+
+def fetch_yahoo_corporate_actions(
+    symbol: str,
+    range_str: str = "2y",
+    http_getter: Optional[Callable[[str, float], str]] = None,
+    timeout: float = 8.0,
+) -> Dict[str, Any]:
+    """Fetch real dividend payouts and stock splits for a symbol via Yahoo Finance Chart events."""
+    y_sym = resolve_yahoo_symbol(symbol)
+    q_sym = urllib.parse.quote(y_sym, safe="")
+    getter = http_getter or _default_http_get
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?range={range_str}&interval=1d&events=div%2Csplit"
+
+    raw = ""
+    for candidate in (url, url.replace("query1.finance.yahoo.com", "query2.finance.yahoo.com")):
+        try:
+            raw = getter(candidate, timeout)
+            break
+        except Exception:
+            continue
+    if not raw:
+        return {"symbol": y_sym, "dividends": [], "splits": []}
+
+    try:
+        payload = json.loads(raw)
+        result = ((payload.get("chart") or {}).get("result") or [None])[0] or {}
+        events = result.get("events") or {}
+    except Exception:
+        return {"symbol": y_sym, "dividends": [], "splits": []}
+
+    dividends: List[Dict[str, Any]] = []
+    for item in (events.get("dividends") or {}).values():
+        try:
+            ts = int(item.get("date"))
+            amt = float(item.get("amount"))
+            if not np.isfinite(amt) or amt <= 0:
+                continue
+            dt_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+            dividends.append({"date": dt_str, "amount": round(amt, 6)})
+        except Exception:
+            continue
+    dividends.sort(key=lambda r: r["date"])
+
+    splits: List[Dict[str, Any]] = []
+    for item in (events.get("splits") or {}).values():
+        try:
+            ts = int(item.get("date"))
+            num = float(item.get("numerator") or 1.0)
+            den = float(item.get("denominator") or 1.0)
+            if not (np.isfinite(num) and np.isfinite(den)) or den <= 0:
+                continue
+            dt_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+            splits.append({
+                "date": dt_str,
+                "numerator": num,
+                "denominator": den,
+                "ratio": round(num / den, 6),
+                "label": str(item.get("splitRatio") or f"{int(num)}:{int(den)}"),
+            })
+        except Exception:
+            continue
+    splits.sort(key=lambda r: r["date"])
+
+    return {"symbol": y_sym, "dividends": dividends, "splits": splits}

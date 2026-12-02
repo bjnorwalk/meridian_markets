@@ -84,6 +84,9 @@
         </div>
     </section>
 
+    <!-- v12.5 Live FRED Macro Backdrop Strip -->
+    <section class="macro-fred-strip hidden" id="simple-fred-strip" aria-label="FRED macro regime indicators"></section>
+
     <main class="workspace">
         <!-- 4 Clean Everyday-Investor Tabs -->
         <nav class="tab-bar" role="tablist" aria-label="Guided views">
@@ -155,6 +158,7 @@
                         <div class="range-52w-track"><div class="range-52w-dot" id="w-52w-dot" style="left:50%"></div></div>
                         <span class="mono muted-sm" id="w-52w-high">52W High --</span>
                     </div>
+                    <div class="intel-strip hidden" id="simple-intel-strip" aria-label="Fundamentals and upcoming earnings"></div>
                 </article>
 
                 <!-- Plain-English Playbook & Headlines -->
@@ -316,7 +320,10 @@
                             <h2 class="panel-title">True Personal Return &amp; Tax Savings</h2>
                             <p class="panel-subtitle">Compares market return (TWR) vs. your personal cash-flow return (XIRR) &amp; scans tax losses</p>
                         </div>
-                        <span class="badge mono" id="sp-tlh-badge">30-Day Wash Guard</span>
+                        <div class="inline-actions">
+                            <button type="button" id="sp-sync-div-btn" class="btn btn-secondary btn-xs" title="Fetch real historical dividends for your holdings">Sync Dividends</button>
+                            <span class="badge mono" id="sp-tlh-badge">30-Day Wash Guard</span>
+                        </div>
                     </div>
                     <div class="mc-kpi-strip" style="grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom:12px;">
                         <div class="mini-kpi">

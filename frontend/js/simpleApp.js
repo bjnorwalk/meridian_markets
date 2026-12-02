@@ -34,10 +34,16 @@ import {
     removeWatchlistSymbol,
     searchTickers,
     showToast,
+    syncPortfolioDividends,
     upsertPortfolioPosition,
 } from "./api.js";
 import { checkAndRenderSharedSnapshot, openBriefingsModal } from "./briefingsModal.js";
 import { isLightweightAvailable, renderLightweightHero } from "./heroChart.js";
+import {
+    hydrateFredMacroStrip,
+    hydrateMarketIntelStrip,
+    startLiveQuoteStream,
+} from "./liveQuotes.js";
 import { RegimeFluidShader } from "./regimeShader.js";
 import {
     inlineSparklineSvg,
@@ -131,6 +137,13 @@ function renderPulseTape(items = []) {
     el.querySelectorAll(".tape-pill").forEach((btn) => {
         btn.addEventListener("click", () => selectOrFetchSymbol(btn.getAttribute("data-tape-sym"), btn.getAttribute("data-tape-ds")));
     });
+
+    startLiveQuoteStream({
+        tapeContainerId: "simple-pulse-tape",
+        symbolAttr: "data-tape-sym",
+        symbols: items.map((it) => it.symbol),
+        interval: 15,
+    });
 }
 
 function renderWatchlistGrid(items = []) {
@@ -223,11 +236,12 @@ function renderPulse(data) {
     document.getElementById("w-outlook-pct").textContent = posProb !== null ? fmtPct(posProb, 0) : "--";
     document.getElementById("w-outlook-note").textContent = w.outlook_note || "";
 
-    // 52W Range Bar
+    // 52W Range Bar + Finnhub Fundamentals & Earnings Strip
     document.getElementById("w-52w-low").textContent = `52W Low ${fmtNum(ctx.low_52w, 2)}`;
     document.getElementById("w-52w-high").textContent = `52W High ${fmtNum(ctx.high_52w, 2)}`;
     const dot = document.getElementById("w-52w-dot");
     if (dot) dot.style.left = `${Math.round((ctx.range_52w_pos ?? 0.5) * 100)}%`;
+    hydrateMarketIntelStrip("simple-intel-strip", { dataset: sState.dataset });
 
     // Guidance & News
     document.getElementById("w-guidance-list").innerHTML = (data.recommendations || [])
@@ -1133,6 +1147,33 @@ function wireSimpleEvents() {
         await Promise.all([refreshWatchlist(), refreshPortfolioAndCrash()]);
     });
 
+    // v12.5 One-Click Real Corporate Dividend Auto-Sync
+    document.getElementById("sp-sync-div-btn")?.addEventListener("click", async () => {
+        const btn = document.getElementById("sp-sync-div-btn");
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "Syncing...";
+        }
+        try {
+            const res = await syncPortfolioDividends({
+                portfolio_id: sState.activePortfolioId || "",
+                lookback_days: 365,
+            });
+            await refreshPortfolioAndCrash();
+            const msg = res.synced_count
+                ? `Synced ${res.synced_count} real dividends (${fmtCurrency(res.total_dividend_cash)}).`
+                : `Dividends already up to date (${res.skipped_duplicates || 0} logged).`;
+            showToast(msg, "success");
+        } catch (err) {
+            showToast(`Dividend sync failed: ${err.message}`, "error");
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = "Sync Dividends";
+            }
+        }
+    });
+
     // Keyboard shortcuts
     window.addEventListener("keydown", (e) => {
         if (e.key === "Escape") sDrop.classList.add("hidden");
@@ -1148,6 +1189,7 @@ function wireSimpleEvents() {
 document.addEventListener("DOMContentLoaded", async () => {
     wireSimpleEvents();
     checkAndRenderSharedSnapshot();
+    hydrateFredMacroStrip("simple-fred-strip");
     await refreshAuthUi();
     await Promise.all([refreshPulse(), refreshWatchlist(), refreshPortfolioAndCrash()]);
 });
