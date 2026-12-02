@@ -21,7 +21,8 @@ import api_service  # noqa: E402
 
 def main() -> int:
     status, payload = api_service.handle_evaluate_alerts({})
-    print(json.dumps(payload, indent=2))
+    eod = api_service.run_scheduled_eod_briefings(dry_run=False)
+    print(json.dumps({"alerts": payload, "eod_briefings": eod}, indent=2))
     return 0 if status == 200 else 1
 
 

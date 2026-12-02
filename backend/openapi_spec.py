@@ -101,6 +101,17 @@ def get_openapi_spec() -> Dict[str, Any]:
             "/api/portfolio/accounting": {"get": {"summary": "Phase 13: Exact TWR/XIRR, ETF/Stock Overlap X-Ray & Tax-Loss Harvesting Scanner", "responses": {"200": {"description": "Portfolio accounting payload"}}}},
             "/api/portfolio/transactions": {"post": {"summary": "Phase 13: Log dated DEPOSIT/WITHDRAWAL/BUY/SELL/DIVIDEND cash-flow entry", "responses": {"200": {"description": "Updated accounting report"}}}},
             "/api/portfolio/transactions/delete": {"post": {"summary": "Phase 13: Delete a logged portfolio transaction entry", "responses": {"200": {"description": "Updated accounting report"}}}},
+            "/api/briefings/preview": {"get": {"summary": "Phase 14: Live EOD Regime & Portfolio Briefing preview, channels & delivery log", "responses": {"200": {"description": "EOD briefing preview"}}}},
+            "/api/briefings/channels": {
+                "get": {"summary": "Phase 14: List workspace Discord/Slack/Telegram/Webhook channels", "responses": {"200": {"description": "Channel list"}}},
+                "post": {"summary": "Phase 14: Register a Discord/Slack/Telegram/Webhook alert channel", "responses": {"200": {"description": "Created channel"}}},
+            },
+            "/api/briefings/run": {"post": {"summary": "Phase 14: Dispatch idempotent EOD briefing & alerts to enabled channels", "responses": {"200": {"description": "Dispatch summary"}}}},
+            "/api/shares": {
+                "get": {"summary": "Phase 14: List workspace signed read-only shareable snapshots", "responses": {"200": {"description": "Shares list"}}},
+                "post": {"summary": "Phase 14: Mint HMAC-SHA256 signed read-only portfolio or regime snapshot", "responses": {"200": {"description": "Created share token"}}},
+            },
+            "/api/shares/{token}": {"get": {"summary": "Phase 14: Public read-only HMAC-verified snapshot resolver", "responses": {"200": {"description": "Frozen snapshot"}}}},
             "/api/auth/register": {"post": {"summary": "Phase 11: Register an isolated user account with salted PBKDF2 password", "responses": {"200": {"description": "User + session"}}}},
             "/api/auth/login": {"post": {"summary": "Phase 11: Sign in and receive an HttpOnly session token", "responses": {"200": {"description": "User + session"}}}},
             "/api/auth/me": {"get": {"summary": "Phase 11: Inspect current authenticated user session", "responses": {"200": {"description": "Auth state"}}}},

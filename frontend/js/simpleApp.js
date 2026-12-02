@@ -36,6 +36,7 @@ import {
     showToast,
     upsertPortfolioPosition,
 } from "./api.js";
+import { checkAndRenderSharedSnapshot, openBriefingsModal } from "./briefingsModal.js";
 import { isLightweightAvailable, renderLightweightHero } from "./heroChart.js";
 import { RegimeFluidShader } from "./regimeShader.js";
 import {
@@ -829,6 +830,25 @@ function wireSimpleEvents() {
         if (!sWrap.contains(e.target)) sDrop.classList.add("hidden");
     });
 
+    document.getElementById("simple-briefings-btn")?.addEventListener("click", () => {
+        playSwitchClick();
+        openBriefingsModal({
+            dataset: sState.dataset,
+            portfolioId: sState.activePortfolioId || "",
+            surface: "guided",
+            initialTab: "briefings",
+        });
+    });
+    document.getElementById("sp-share-btn")?.addEventListener("click", () => {
+        playSwitchClick();
+        openBriefingsModal({
+            dataset: sState.dataset,
+            portfolioId: sState.activePortfolioId || "",
+            surface: "guided",
+            initialTab: "shares",
+        });
+    });
+
     // Portfolio Switcher, Blank Portfolio Creator, Cash Editor & Direct Add Holding with Live Autocomplete
     document.getElementById("sp-portfolio-select")?.addEventListener("change", (e) => {
         sState.activePortfolioId = parseInt(e.target.value, 10) || null;
@@ -1127,6 +1147,7 @@ function wireSimpleEvents() {
 
 document.addEventListener("DOMContentLoaded", async () => {
     wireSimpleEvents();
+    checkAndRenderSharedSnapshot();
     await refreshAuthUi();
     await Promise.all([refreshPulse(), refreshWatchlist(), refreshPortfolioAndCrash()]);
 });
