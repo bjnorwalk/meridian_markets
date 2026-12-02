@@ -1985,6 +1985,111 @@ function wireEvents() {
         if (dateWrap && !dateWrap.contains(e.target)) datePop?.classList.add("hidden");
     });
 
+    // v10.2 Adaptive Instrument Deck Controller:
+    // Fullscreen (>= 1360px): Floating Bottom Glass Dock (collapsible to pill or switchable to Left Side Pane)
+    // Dual Chrome Window (< 1360px): Auto-morphs into Collapsible Left-Side Hardware Pane (collapsed by default)
+    const WIDE_BP = 1360;
+    let preferredDeckMode = localStorage.getItem("regime_deck_mode") || "bottom";
+    let sideDrawerOpen = false;
+    let bottomCollapsed = false;
+
+    const updateMiniPill = () => {
+        const lbl = document.getElementById("te-dock-mini-label");
+        if (!lbl) return;
+        const modeMap = {
+            returns_3: "3S",
+            returns_5: "5S",
+            volatility_4: "V×T",
+            hmm_3: "H3",
+            hmm_4: "H4",
+            t_hmm_3: "tH3",
+            t_hmm_4: "tH4",
+        };
+        const thrTxt = document.getElementById("threshold-readout")?.textContent || `±${(state.threshold * 100).toFixed(2)}%`;
+        lbl.textContent = `DIAL ${thrTxt} · ${modeMap[state.regimeMode] || "3S"}`;
+    };
+
+    const applyDeckMode = (rerenderHero = false) => {
+        const isWide = window.innerWidth >= WIDE_BP;
+        const effectiveMode = isWide ? preferredDeckMode : "side";
+        const isSide = effectiveMode === "side";
+
+        document.body.classList.toggle("deck-mode-bottom", !isSide);
+        document.body.classList.toggle("deck-mode-side", isSide);
+        document.body.classList.toggle("deck-open", isSide && sideDrawerOpen);
+        document.body.classList.toggle("deck-collapsed", !isSide && bottomCollapsed);
+
+        const railDeckBtn = document.getElementById("rail-deck-btn");
+        railDeckBtn?.classList.toggle("is-on", isSide ? sideDrawerOpen : !bottomCollapsed);
+        updateMiniPill();
+
+        if (rerenderHero && state.dashboard && state.activeTab === "overview") {
+            window.setTimeout(() => renderHeroStage(state.dashboard), 220);
+        }
+    };
+
+    const toggleDeckControl = () => {
+        playSwitchClick();
+        const isWide = window.innerWidth >= WIDE_BP;
+        if (!isWide) {
+            sideDrawerOpen = !sideDrawerOpen;
+        } else if (preferredDeckMode === "bottom") {
+            preferredDeckMode = "side";
+            localStorage.setItem("regime_deck_mode", "side");
+            sideDrawerOpen = true;
+        } else {
+            sideDrawerOpen = !sideDrawerOpen;
+        }
+        applyDeckMode(true);
+    };
+
+    document.getElementById("rail-deck-btn")?.addEventListener("click", toggleDeckControl);
+    document.getElementById("dock-mode-btn")?.addEventListener("click", () => {
+        playSwitchClick();
+        preferredDeckMode = "side";
+        localStorage.setItem("regime_deck_mode", "side");
+        sideDrawerOpen = true;
+        applyDeckMode(true);
+    });
+    document.getElementById("dock-to-bottom-btn")?.addEventListener("click", () => {
+        playSwitchClick();
+        preferredDeckMode = "bottom";
+        localStorage.setItem("regime_deck_mode", "bottom");
+        sideDrawerOpen = false;
+        bottomCollapsed = false;
+        applyDeckMode(true);
+    });
+    document.getElementById("dock-close-btn")?.addEventListener("click", () => {
+        playSwitchClick();
+        sideDrawerOpen = false;
+        applyDeckMode(true);
+    });
+    document.getElementById("te-drawer-backdrop")?.addEventListener("click", () => {
+        sideDrawerOpen = false;
+        applyDeckMode(false);
+    });
+    document.getElementById("dock-collapse-btn")?.addEventListener("click", () => {
+        playSwitchClick();
+        bottomCollapsed = true;
+        applyDeckMode(false);
+    });
+    document.getElementById("te-dock-mini-pill")?.addEventListener("click", () => {
+        playSwitchClick();
+        bottomCollapsed = false;
+        applyDeckMode(false);
+    });
+
+    let lastWasWide = window.innerWidth >= WIDE_BP;
+    window.addEventListener("resize", () => {
+        const nowWide = window.innerWidth >= WIDE_BP;
+        if (nowWide !== lastWasWide) {
+            lastWasWide = nowWide;
+            if (!nowWide) sideDrawerOpen = false;
+            applyDeckMode(true);
+        }
+    });
+    applyDeckMode(false);
+
     document.getElementById("refresh-live-data-btn")?.addEventListener("click", async () => {
         showToast("Refreshing live Alpaca / Yahoo core series...", "info", 2200);
         try {
@@ -2431,6 +2536,10 @@ function wireEvents() {
     window.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
             closeTickerDropdown();
+            if (sideDrawerOpen) {
+                sideDrawerOpen = false;
+                applyDeckMode(false);
+            }
         }
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
             e.preventDefault();
@@ -2455,6 +2564,7 @@ function wireEvents() {
         else if (e.key === "5") switchTab("backtest");
         else if (e.key === "6") switchTab("crossmarket");
         else if (e.key === "7") switchTab("volhedges");
+        else if (e.key.toLowerCase() === "d") toggleDeckControl();
         else if (e.key.toLowerCase() === "s") toggleSplit();
         else if (e.key.toLowerCase() === "u") openUpload();
     });
