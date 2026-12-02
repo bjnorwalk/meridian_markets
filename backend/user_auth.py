@@ -59,6 +59,10 @@ def _hash_password(password: str, salt_hex: str) -> str:
     return dk.hex()
 
 
+def _hash_session_token(token: str) -> str:
+    return f"sha256:{hashlib.sha256(token.encode('utf-8')).hexdigest()}"
+
+
 class UserAuthManager:
     """Thread-safe SQLite user account & session manager."""
 
@@ -100,9 +104,10 @@ class UserAuthManager:
                 )
                 uid = int(cur.lastrowid)
                 token = secrets.token_urlsafe(32)
+                token_hash = _hash_session_token(token)
                 conn.execute(
                     "INSERT INTO user_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-                    (token, uid, now, now + SESSION_TTL_SECONDS),
+                    (token_hash, uid, now, now + SESSION_TTL_SECONDS),
                 )
 
         return {
@@ -129,9 +134,10 @@ class UserAuthManager:
                 if not hmac.compare_digest(expected, str(row["password_hash"])):
                     raise PermissionError("Invalid email or password.")
                 token = secrets.token_urlsafe(32)
+                token_hash = _hash_session_token(token)
                 conn.execute(
                     "INSERT INTO user_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-                    (token, int(row["id"]), now, now + SESSION_TTL_SECONDS),
+                    (token_hash, int(row["id"]), now, now + SESSION_TTL_SECONDS),
                 )
                 return {
                     "user": {
@@ -147,22 +153,23 @@ class UserAuthManager:
         if not token or not token.strip():
             return None
         clean_tok = token.strip()
+        tok_hash = _hash_session_token(clean_tok)
         now = time.time()
         with self._lock:
             with self._connect() as conn:
                 row = conn.execute(
                     """
-                    SELECT u.id, u.email, u.display_name, u.workspace_id, s.expires_at
+                    SELECT u.id, u.email, u.display_name, u.workspace_id, s.expires_at, s.token AS stored_token
                     FROM user_sessions s
                     JOIN users u ON u.id = s.user_id
-                    WHERE s.token = ?
+                    WHERE s.token = ? OR s.token = ?
                     """,
-                    (clean_tok,),
+                    (tok_hash, clean_tok),
                 ).fetchone()
                 if row is None:
                     return None
                 if float(row["expires_at"]) < now:
-                    conn.execute("DELETE FROM user_sessions WHERE token = ?", (clean_tok,))
+                    conn.execute("DELETE FROM user_sessions WHERE token = ?", (str(row["stored_token"]),))
                     return None
                 return {
                     "id": int(row["id"]),
@@ -174,7 +181,12 @@ class UserAuthManager:
     def logout(self, token: Optional[str]) -> bool:
         if not token:
             return False
+        clean_tok = token.strip()
+        tok_hash = _hash_session_token(clean_tok)
         with self._lock:
             with self._connect() as conn:
-                cur = conn.execute("DELETE FROM user_sessions WHERE token = ?", (token.strip(),))
+                cur = conn.execute(
+                    "DELETE FROM user_sessions WHERE token = ? OR token = ?",
+                    (tok_hash, clean_tok),
+                )
                 return cur.rowcount > 0

@@ -185,6 +185,11 @@ class TerminalStorage:
         allowed = {"regime_flip", "streak_gte", "entropy_gte", "drawdown_lte"}
         if condition_type not in allowed:
             raise ValueError(f"Unsupported condition_type '{condition_type}'. Allowed: {sorted(allowed)}")
+        clean_webhook = str(webhook_url or "").strip()
+        if clean_webhook:
+            from url_safety import validate_outbound_webhook_url
+
+            clean_webhook = validate_outbound_webhook_url(clean_webhook, resolve_dns=False)
         clean_name = (name or f"{dataset_id} {condition_type}").strip()[:80]
         now = time.time()
         with self._lock:
@@ -195,7 +200,7 @@ class TerminalStorage:
                     (name, dataset_id, regime_mode, condition_type, threshold_value, webhook_url, enabled, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, 1, ?)
                     """,
-                    (clean_name, dataset_id, regime_mode, condition_type, float(threshold_value), webhook_url or "", now),
+                    (clean_name, dataset_id, regime_mode, condition_type, float(threshold_value), clean_webhook, now),
                 )
                 rule_id = int(cur.lastrowid)
         return {
@@ -205,7 +210,7 @@ class TerminalStorage:
             "regime_mode": regime_mode,
             "condition_type": condition_type,
             "threshold_value": float(threshold_value),
-            "webhook_url": webhook_url or "",
+            "webhook_url": clean_webhook,
             "enabled": True,
             "created_at": now,
         }

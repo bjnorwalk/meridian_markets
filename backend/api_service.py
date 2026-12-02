@@ -768,13 +768,15 @@ def handle_delete_alert(rule_id: int) -> Tuple[int, Dict[str, Any]]:
 
 
 def _default_webhook_post(url: str, payload: Dict[str, Any]) -> None:
+    from url_safety import open_safe_webhook
+
     req = urllib.request.Request(
         url,
         data=json.dumps(payload, allow_nan=False).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=5.0):
+    with open_safe_webhook(req, timeout=5.0):
         pass
 
 
@@ -1194,8 +1196,8 @@ def handle_copilot_stream(body: Dict[str, Any], workspace_id: str = "default"):
     return stream_grounded_copilot(query, body, tool_runner=runner)
 
 
-def handle_list_workspaces() -> Tuple[int, Dict[str, Any]]:
-    return 200, {"workspaces": REGISTRY.auth.list_workspaces()}
+def handle_list_workspaces(workspace_id: Optional[str] = None) -> Tuple[int, Dict[str, Any]]:
+    return 200, {"workspaces": REGISTRY.auth.list_workspaces(workspace_id=workspace_id)}
 
 
 def handle_create_workspace(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
@@ -1206,6 +1208,8 @@ def handle_create_workspace(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
             admin_role=str(body.get("role") or "admin"),
         )
         return 200, ws
+    except FileExistsError as exc:
+        return 409, {"error": str(exc)}
     except ValueError as exc:
         return 400, {"error": str(exc)}
 

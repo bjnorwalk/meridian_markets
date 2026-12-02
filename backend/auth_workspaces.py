@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS lineage_manifests (
 ROLE_RANK = {"viewer": 1, "researcher": 2, "admin": 3}
 
 
+def _hash_api_key(api_key: str) -> str:
+    return f"sha256:{hashlib.sha256(api_key.encode('utf-8')).hexdigest()}"
+
+
 class WorkspaceAuthManager:
     """Thread-safe multi-tenant workspace RBAC and SHA-256 lineage store."""
 
@@ -81,24 +85,40 @@ class WorkspaceAuthManager:
         ws_id = "".join(c for c in workspace_id.lower() if c.isalnum() or c in ("_", "-"))[:36]
         if not ws_id:
             raise ValueError("Invalid workspace_id.")
-        api_key = f"rgm_{ws_id}_{secrets.token_hex(12)}"
+        if ws_id == "default" or ws_id.startswith("user_"):
+            raise ValueError("Workspace ID uses a reserved namespace ('default' or 'user_*').")
+        clean_role = str(admin_role or "admin").strip().lower()
+        if clean_role not in ROLE_RANK:
+            raise ValueError(f"Invalid role '{admin_role}'. Allowed: {sorted(ROLE_RANK)}")
+        api_key = f"rgm_{ws_id}_{secrets.token_hex(16)}"
+        hashed_key = _hash_api_key(api_key)
+        clean_name = (name or "").strip()[:64] or ws_id
         now = time.time()
         with self._lock:
             with self._connect() as conn:
+                existing = conn.execute("SELECT id FROM workspaces WHERE id = ?", (ws_id,)).fetchone()
+                if existing is not None:
+                    raise FileExistsError(f"Workspace '{ws_id}' already exists.")
                 conn.execute(
-                    "INSERT OR IGNORE INTO workspaces (id, name, created_at) VALUES (?, ?, ?)",
-                    (ws_id, name.strip()[:64] or ws_id, now),
+                    "INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?)",
+                    (ws_id, clean_name, now),
                 )
                 conn.execute(
                     "INSERT INTO workspace_keys (api_key, workspace_id, role, label, created_at) VALUES (?, ?, ?, 'primary', ?)",
-                    (api_key, ws_id, admin_role, now),
+                    (hashed_key, ws_id, clean_role, now),
                 )
-        return {"workspace_id": ws_id, "name": name, "api_key": api_key, "role": admin_role}
+        return {"workspace_id": ws_id, "name": clean_name, "api_key": api_key, "role": clean_role}
 
-    def list_workspaces(self) -> List[Dict[str, Any]]:
+    def list_workspaces(self, workspace_id: Optional[str] = None) -> List[Dict[str, Any]]:
         with self._lock:
             with self._connect() as conn:
-                rows = conn.execute("SELECT id, name, created_at FROM workspaces ORDER BY created_at ASC").fetchall()
+                if workspace_id:
+                    rows = conn.execute(
+                        "SELECT id, name, created_at FROM workspaces WHERE id = ? ORDER BY created_at ASC",
+                        (workspace_id,),
+                    ).fetchall()
+                else:
+                    rows = conn.execute("SELECT id, name, created_at FROM workspaces ORDER BY created_at ASC").fetchall()
                 return [dict(r) for r in rows]
 
     def resolve_request_context(
@@ -125,11 +145,12 @@ class WorkspaceAuthManager:
         if not req_key:
             return 403, req_ws, "none", f"Workspace '{req_ws}' requires a valid X-API-Key header."
 
+        hashed_req_key = _hash_api_key(req_key)
         with self._lock:
             with self._connect() as conn:
                 row = conn.execute(
-                    "SELECT workspace_id, role FROM workspace_keys WHERE api_key = ?",
-                    (req_key,),
+                    "SELECT workspace_id, role FROM workspace_keys WHERE api_key = ? OR api_key = ?",
+                    (hashed_req_key, req_key),
                 ).fetchone()
 
         if row is None:
