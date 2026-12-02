@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install numerical dependencies
-        run: pip install numpy pandas
-      - name: Run full 43-test quantitative regression suite
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Run full quantitative and security regression suite
         run: python -m unittest discover -s backend/tests -v

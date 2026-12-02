@@ -106,11 +106,13 @@ def _validate_channel_target(channel_type: str, target: str) -> str:
     if channel_type == "telegram":
         if ":" not in clean:
             raise ValueError("Telegram target must use format '<bot_token>:<chat_id>'.")
+        if any(ch in clean for ch in ("\r", "\n", "\x00", "/", "\\", "?", "#", "@")):
+            raise ValueError("Telegram target contains invalid characters.")
         return clean[:256]
-    parsed = urlparse(clean)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError(f"{channel_type.title()} target must be a valid http(s) webhook URL.")
-    return clean[:500]
+    from url_safety import validate_outbound_webhook_url
+
+    validated = validate_outbound_webhook_url(clean, resolve_dns=False)
+    return validated[:500]
 
 
 def _mask_target_for_display(channel_type: str, target: str) -> str:
@@ -520,13 +522,15 @@ class BriefingAndShareManager:
             }]
 
         def _default_post(url: str, payload: Dict[str, Any]) -> int:
+            from url_safety import open_safe_webhook
+
             req = urllib.request.Request(
                 url,
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json", "User-Agent": "REGIME-Quant-Terminal/12.0"},
+                headers={"Content-Type": "application/json", "User-Agent": "REGIME-Quant-Terminal/13.5"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=6) as resp:
+            with open_safe_webhook(req, timeout=6.0) as resp:
                 return int(getattr(resp, "status", 200))
 
         send_fn = poster or _default_post

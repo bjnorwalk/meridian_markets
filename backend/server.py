@@ -52,9 +52,10 @@ def _query_to_dict(query_string: str) -> Dict[str, Any]:
 class SlidingWindowRateLimiter:
     """Thread-safe per-IP sliding-window rate limiter for production hardening."""
 
-    def __init__(self, max_requests: int = 240, window_seconds: float = 60.0) -> None:
+    def __init__(self, max_requests: int = 240, window_seconds: float = 60.0, max_keys: int = 10_000) -> None:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
+        self.max_keys = max_keys
         self._lock = threading.Lock()
         self._buckets: Dict[str, Deque[float]] = {}
 
@@ -63,6 +64,12 @@ class SlidingWindowRateLimiter:
         now = time.monotonic()
         cutoff = now - self.window_seconds
         with self._lock:
+            if len(self._buckets) > self.max_keys:
+                stale = [k for k, dq in self._buckets.items() if not dq or dq[-1] < cutoff]
+                for k in stale:
+                    del self._buckets[k]
+                if len(self._buckets) > self.max_keys:
+                    self._buckets.clear()
             q = self._buckets.setdefault(key, deque())
             while q and q[0] < cutoff:
                 q.popleft()
@@ -74,14 +81,85 @@ class SlidingWindowRateLimiter:
 
 RATE_LIMITER = SlidingWindowRateLimiter(max_requests=300, window_seconds=60.0)
 
+STRICT_RATE_LIMIT_PATHS = frozenset(
+    {
+        "/api/auth/login",
+        "/api/auth/register",
+        "/api/copilot",
+        "/api/copilot/stream",
+        "/api/workspaces",
+    }
+)
+
+HEAVY_RATE_LIMIT_PATHS = frozenset(
+    {
+        "/api/fetch",
+        "/api/backtest/robustness",
+        "/api/copula-mc",
+        "/api/briefings/run",
+        "/api/alerts/evaluate",
+        "/api/upload",
+    }
+)
+
 
 class QuantDashboardHandler(BaseHTTPRequestHandler):
     """HTTP handler serving the full REST API, OpenAPI explorer, Guided & Pro frontends."""
 
-    server_version = "RegimeQuantTerminal/8.0"
+    server_version = "RegimeQuantTerminal/13.5"
 
     def log_message(self, format: str, *args: Any) -> None:
         sys.stderr.write(f"[HTTP] {self.address_string()} - {format % args}\n")
+
+    def _is_https_request(self) -> bool:
+        explicit = (os.environ.get("REGIME_COOKIE_SECURE") or "").strip().lower()
+        if explicit in ("0", "false", "no"):
+            return False
+        if explicit in ("1", "true", "yes"):
+            return True
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        if proto == "https":
+            return True
+        return bool(os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_PROJECT_ID"))
+
+    def _session_cookie_header(self, token: str, max_age: int = 2592000) -> str:
+        secure_attr = "; Secure" if self._is_https_request() else ""
+        return f"regime_session={token}; Path=/; HttpOnly; SameSite=Lax{secure_attr}; Max-Age={max_age}"
+
+    def _cors_origin_header(self) -> Optional[str]:
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return None
+        parsed = urlparse(origin)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return None
+        host_hdr = (self.headers.get("Host") or "").strip().lower()
+        if host_hdr and parsed.netloc.lower() == host_hdr:
+            return origin
+        if (parsed.hostname or "").lower() in ("127.0.0.1", "localhost"):
+            return origin
+        raw_allowed = os.environ.get("REGIME_ALLOWED_ORIGINS") or ""
+        allowed = {o.strip().rstrip("/") for o in raw_allowed.split(",") if o.strip()}
+        if origin.rstrip("/") in allowed:
+            return origin
+        return None
+
+    def _send_security_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+
+    def _send_cors_headers(self) -> None:
+        allowed_origin = self._cors_origin_header()
+        if allowed_origin:
+            self.send_header("Access-Control-Allow-Origin", allowed_origin)
+            self.send_header("Access-Control-Allow-Credentials", "true")
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+            self.send_header(
+                "Access-Control-Allow-Headers",
+                "Content-Type, X-Workspace-ID, X-API-Key, X-Session-Token, Authorization",
+            )
 
     def _extract_session_token(self) -> Optional[str]:
         hdr = self.headers.get("X-Session-Token")
@@ -102,17 +180,32 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
         return None
 
     def _client_ip(self) -> str:
-        fwd = self.headers.get("X-Forwarded-For")
-        if fwd:
-            return fwd.split(",")[0].strip()
+        trust_proxy = (os.environ.get("REGIME_TRUST_PROXY") or "").strip().lower() in ("1", "true", "yes") or bool(
+            os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_PROJECT_ID")
+        )
+        if trust_proxy:
+            fwd = self.headers.get("X-Forwarded-For")
+            if fwd:
+                parts = [p.strip() for p in fwd.split(",") if p.strip()]
+                if parts:
+                    try:
+                        hops = max(1, int(os.environ.get("REGIME_TRUSTED_PROXY_HOPS", "1")))
+                    except ValueError:
+                        hops = 1
+                    idx = max(0, len(parts) - hops)
+                    return parts[idx]
         return self.client_address[0] if self.client_address else "local"
 
     def _check_rate_limit(self, path: str) -> bool:
         if not path.startswith("/api/"):
             return True
-        is_heavy = path in ("/api/fetch", "/api/backtest/robustness", "/api/copula-mc", "/api/auth/login", "/api/auth/register")
-        cap = 60 if is_heavy else 300
-        ok, remaining = RATE_LIMITER.allow(f"{self._client_ip()}:{'h' if is_heavy else 'g'}", limit_override=cap)
+        if path in STRICT_RATE_LIMIT_PATHS:
+            tier, cap = "s", 20
+        elif path in HEAVY_RATE_LIMIT_PATHS:
+            tier, cap = "h", 60
+        else:
+            tier, cap = "g", 300
+        ok, remaining = RATE_LIMITER.allow(f"{self._client_ip()}:{tier}", limit_override=cap)
         if not ok:
             self._send_json(429, {"error": "Rate limit exceeded. Please wait a moment and try again."})
             return False
@@ -130,9 +223,8 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Workspace-ID, X-API-Key, X-Session-Token, Authorization")
+        self._send_security_headers()
+        self._send_cors_headers()
         self.send_header("Cache-Control", "no-store")
         if hasattr(self, "_last_rl_remaining"):
             self.send_header("X-RateLimit-Remaining", str(self._last_rl_remaining))
@@ -147,6 +239,7 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(raw)
 
@@ -159,7 +252,8 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-store")
         self.send_header("Connection", "keep-alive")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self._send_security_headers()
+        self._send_cors_headers()
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
 
@@ -196,7 +290,8 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-store")
         self.send_header("Connection", "close")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self._send_security_headers()
+        self._send_cors_headers()
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
 
@@ -216,13 +311,23 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
                 break
 
     def _serve_static(self, req_path: str) -> None:
-        rel = req_path.lstrip("/")
+        if "\x00" in req_path:
+            self._send_json(404, {"error": "Resource not found."})
+            return
+        rel = unquote(req_path).lstrip("/")
+        if "\x00" in rel:
+            self._send_json(404, {"error": "Resource not found."})
+            return
         if not rel or rel in ("/", "terminal", "terminal/", "pro", "pro/"):
             rel = "index.html"
         elif rel in ("simple", "simple/", "guided", "guided/"):
             rel = "simple.html"
         target = os.path.abspath(os.path.join(FRONTEND_DIR, rel))
-        if not target.startswith(FRONTEND_DIR) or not os.path.isfile(target):
+        try:
+            in_bounds = os.path.commonpath([FRONTEND_DIR, target]) == FRONTEND_DIR
+        except ValueError:
+            in_bounds = False
+        if not in_bounds or not os.path.isfile(target):
             self._send_json(404, {"error": f"Resource not found: {req_path}"})
             return
 
@@ -240,6 +345,7 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
+            self._send_security_headers()
             self.send_header("Cache-Control", "no-cache")
             if rel == "sw.js":
                 self.send_header("Service-Worker-Allowed", "/")
@@ -276,11 +382,24 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
         )
         return status, ws_id, err
 
+    def _require_authenticated_actor(self, min_role: str = "viewer") -> tuple[int, str, str | None]:
+        """Require either a signed-in user session or a valid workspace X-API-Key."""
+        ws_hdr = (self.headers.get("X-Workspace-ID") or "").strip()
+        key_hdr = (self.headers.get("X-API-Key") or "").strip()
+        if key_hdr:
+            status, ws_id, _, err = api_service.REGISTRY.auth.resolve_request_context(
+                workspace_header=ws_hdr or None, api_key_header=key_hdr, min_role=min_role
+            )
+            return status, ws_id, err
+        user = api_service.REGISTRY.users.resolve_session(self._extract_session_token())
+        if user is not None:
+            return 200, str(user["workspace_id"]), None
+        return 401, "", "Authentication required. Sign in or provide a valid X-API-Key header."
+
     def do_OPTIONS(self) -> None:
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Workspace-ID, X-API-Key, X-Session-Token, Authorization")
+        self._send_security_headers()
+        self._send_cors_headers()
         self.end_headers()
 
     def do_GET(self) -> None:
@@ -384,7 +503,11 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
             token = unquote(path.split("/api/shares/", 1)[1].strip("/"))
             self._send_json(*api_service.handle_share_resolve(token))
         elif path == "/api/workspaces":
-            self._send_json(*api_service.handle_list_workspaces())
+            st, ws_id, err = self._require_authenticated_actor("viewer")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
+            self._send_json(*api_service.handle_list_workspaces(workspace_id=ws_id))
         elif path == "/api/lineage":
             st, ws_id, err = self._resolve_workspace("viewer")
             if st != 200:
@@ -417,17 +540,17 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
 
         if path == "/api/auth/register":
             st, res = api_service.handle_auth_register(body)
-            hdrs = {"Set-Cookie": f"regime_session={res['session_token']}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"} if st == 200 else None
+            hdrs = {"Set-Cookie": self._session_cookie_header(res["session_token"], max_age=2592000)} if st == 200 else None
             self._send_json(st, res, extra_headers=hdrs)
             return
         elif path == "/api/auth/login":
             st, res = api_service.handle_auth_login(body)
-            hdrs = {"Set-Cookie": f"regime_session={res['session_token']}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"} if st == 200 else None
+            hdrs = {"Set-Cookie": self._session_cookie_header(res["session_token"], max_age=2592000)} if st == 200 else None
             self._send_json(st, res, extra_headers=hdrs)
             return
         elif path == "/api/auth/logout":
             st, res = api_service.handle_auth_logout(self._extract_session_token())
-            self._send_json(st, res, extra_headers={"Set-Cookie": "regime_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+            self._send_json(st, res, extra_headers={"Set-Cookie": self._session_cookie_header("", max_age=0)})
             return
         elif path == "/api/watchlist":
             st, ws_id, err = self._resolve_workspace("researcher")
@@ -611,6 +734,10 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
                 return
             self._serve_copilot_sse(body, workspace_id=ws_id)
         elif path == "/api/workspaces":
+            st, _, err = self._require_authenticated_actor("admin")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
             self._send_json(*api_service.handle_create_workspace(body))
         elif path == "/api/lineage":
             st, ws_id, err = self._resolve_workspace("researcher")
@@ -630,12 +757,22 @@ class QuantDashboardHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        if not self._check_rate_limit(path):
+            return
         m_exp = re.match(r"^/api/experiments/(\d+)$", path)
         if m_exp:
+            st, _, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
             self._send_json(*api_service.handle_delete_experiment(int(m_exp.group(1))))
             return
         m_alert = re.match(r"^/api/alerts/(\d+)$", path)
         if m_alert:
+            st, _, err = self._resolve_workspace("researcher")
+            if st != 200:
+                self._send_json(st, {"error": err})
+                return
             self._send_json(*api_service.handle_delete_alert(int(m_alert.group(1))))
             return
         m_pf = re.match(r"^/api/portfolio/(\d+)$", path)
@@ -679,8 +816,8 @@ def run(host: str = "127.0.0.1", port: int | None = None) -> None:
     # Hydrate real core market series (SP500, QQQ, TLT, GLD, VIX, VIX3M) from Alpaca/Yahoo before serving
     hyd = api_service.REGISTRY.hydrate_live_core_datasets(force_refresh=False)
     db_info = get_database_status(api_service.REGISTRY.db_target)
-    print(f"[REGIME v13.0] Database engine: {db_info['engine']} (shared persistent cache enabled)")
-    print(f"[REGIME v13.0] Hydrated {hyd.get('count', 0)} live core market series: {hyd.get('hydrated', [])}")
+    print(f"[REGIME v13.5] Database engine: {db_info['engine']} (shared persistent cache enabled)")
+    print(f"[REGIME v13.5] Hydrated {hyd.get('count', 0)} live core market series: {hyd.get('hydrated', [])}")
     # Pre-warm FRED Macro Regime Pack (T10Y2Y, BAMLH0A0HYM2, DGS10, DTWEXBGS) asynchronously
     threading.Thread(
         target=lambda: api_service.REGISTRY.realtime.get_fred_macro_snapshot(force_refresh=False, allow_network=True),
@@ -691,7 +828,7 @@ def run(host: str = "127.0.0.1", port: int | None = None) -> None:
     scheduler = DailyBriefingScheduler(api_service.run_scheduled_eod_briefings, utc_hour=eod_hour)
     scheduler.start()
     httpd = ThreadingHTTPServer((listen_host, listen_port), QuantDashboardHandler)
-    print(f"REGIME Quant Terminal v13.0 running at http://{listen_host}:{listen_port} (EOD scheduler @{eod_hour:02d}:00 UTC)")
+    print(f"REGIME Quant Terminal v13.5 running at http://{listen_host}:{listen_port} (EOD scheduler @{eod_hour:02d}:00 UTC)")
     print(f"Guided Investor View: http://{listen_host}:{listen_port}/simple")
     print(f"OpenAPI Docs: http://{listen_host}:{listen_port}/api/docs")
     print(f"Serving frontend from: {FRONTEND_DIR}")
